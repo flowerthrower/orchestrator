@@ -7,6 +7,11 @@ This project adheres to [Semantic Versioning].
 
 ## Unreleased
 
+### Added
+
+- Record MPI trajectory times when the [AFQMC demo](demos/qc-afqmc/qmc.py)
+  runs with `AFQMC_WALKER_TIMINGS`.
+
 ### Changed
 
 - ⬆️ Run Slurm accounting on MariaDB 13.0 and upgrade system tables when reusing

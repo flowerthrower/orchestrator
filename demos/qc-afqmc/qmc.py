@@ -10,6 +10,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+import socket
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -17,6 +22,8 @@ from afqmc.qmc.classical import classical_afqmc, full_imag_time_evolution
 from afqmc.qmc.quantum_shadow import cqa_afqmc, cqa_imag_time_evolution
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from afqmc.trial_wavefunction.quantum_ovlp import QTrial
     from afqmc.trial_wavefunction.single_slater import SingleSlater
     from afqmc.utils.chemical_preparation import ChemicalProperties
@@ -66,23 +73,46 @@ def mpi_afqmc(
     )
     count = len(range(comm.rank, num_walkers, comm.size))
     classical_shift = classical_trial.compute_trial_energy(prop)
+    timing_path = os.environ.get("AFQMC_WALKER_TIMINGS")
+    samples: list[dict[str, int | str]] = []
+
+    def walkers(ensemble: str) -> Iterator[int]:
+        if not timing_path:
+            yield from range(count)
+            return
+        for local_index in range(count):
+            utc = time.time_ns()
+            cpu = time.process_time_ns()
+            start = time.perf_counter_ns()
+            yield local_index
+            samples.append({
+                "ensemble": ensemble,
+                "rank_local_index": local_index,
+                "start_unix_ns": utc,
+                "elapsed_ns": time.perf_counter_ns() - start,
+                "process_cpu_ns": time.process_time_ns() - cpu,
+            })
+
     trajectories = (
         [
             cqa_imag_time_evolution(quantum_steps, dtau, quantum_trial, quantum_trial.E_shift, psi0, 1.0)
-            for _ in range(count)
+            for _ in walkers("shadow")
         ],
         [
             full_imag_time_evolution(
                 classical_steps, dtau, classical_trial, prop, classical_shift, classical_trial.psi0, 1.0
             )
-            for _ in range(count)
+            for _ in walkers("classical")
         ],
     )
-    gathered = comm.gather(trajectories, root=0)
+    rank_timing = {"rank": comm.rank, "host": socket.gethostname(), "samples": samples} if timing_path else None
+    gathered = comm.gather((trajectories, rank_timing), root=0)
     if comm.rank != 0:
         return None
+    if timing_path:
+        Path(timing_path).write_text(json.dumps([timing for _, timing in gathered]) + "\n", encoding="utf-8")
     arrays = []
     for ensemble in range(2):
-        energies, weights = zip(*(trajectory for rank in gathered for trajectory in rank[ensemble]), strict=True)
+        energies, weights = zip(*(trajectory for rank, _ in gathered for trajectory in rank[ensemble]), strict=True)
         arrays.extend((np.array(energies), np.array(weights)))
     return tuple(arrays)

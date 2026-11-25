@@ -16,6 +16,7 @@ import math
 import multiprocessing as mp
 import os
 import sys
+import time
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -98,6 +99,8 @@ def measure(args: argparse.Namespace) -> None:
 
 def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
     """Reconstruct the trial from saved shadows, propagate walkers, and save results."""
+    start_unix_ns = time.time_ns()
+    start = time.perf_counter_ns()
     measurements = json.loads((args.output / "measurements.json").read_text(encoding="utf-8"))
     molecule, workload = measurements["molecule"], measurements["workload"]
     num_walkers, quantum_steps, classical_steps = (
@@ -118,6 +121,7 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
     quantum_trial = QTrial(prop, shadow)
     classical_trial = SingleSlater(prop, psi0)
 
+    prepared = time.perf_counter_ns()
     if comm is not None:
         workers = comm.size
         results = mpi_afqmc(
@@ -134,6 +138,7 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
             num_walkers, classical_steps, DTAU, classical_trial, classical_trial.psi0, prop=prop, workers=workers
         )
 
+    propagated = time.perf_counter_ns()
     for energies, weights, steps in (
         (quantum_local, quantum_weights, quantum_steps),
         (classical_local, classical_weights, classical_steps),
@@ -178,6 +183,13 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
         "final_classical_energy": float(classical_energy[-1]),
         "versions": {name: version(name) for name in ("mqt-core", "pennylane", "pyscf")},
     }
+    if os.environ.get("AFQMC_WALKER_TIMINGS"):
+        summary["propagation_start_unix_ns"] = start_unix_ns
+        summary["rank_zero_elapsed_ns"] = {
+            "load_shadows_chemistry_and_trials": prepared - start,
+            "propagation_call_including_collectives": propagated - prepared,
+            "validation_reduction_and_save_arrays": time.perf_counter_ns() - propagated,
+        }
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     figure = Figure(figsize=(7, 4))
