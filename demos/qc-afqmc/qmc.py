@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from afqmc.qmc.classical import classical_afqmc, full_imag_time_evolution
-from afqmc.qmc.quantum_shadow import cqa_afqmc, cqa_imag_time_evolution
+from afqmc.qmc.classical import classical_afqmc, full_imag_time_evolution, imag_time_propogator
+from afqmc.qmc.quantum_shadow import cqa_afqmc, cqa_imag_time_evolution, cqa_imag_time_propogator
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,21 +56,22 @@ def local_afqmc(
 def mpi_afqmc(
     comm: Comm,
     inputs: tuple[int, int, int, float, QTrial, SingleSlater, ChemicalProperties, np.ndarray] | None = None,
+    *,
+    walker_seed: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
     """Run upstream full trajectories for this rank's share of the walkers.
 
     Rank zero supplies ``inputs`` as walker count, quantum steps, classical
     steps, time step, quantum trial, classical trial, chemical properties, and
-    initial walker; the other ranks pass only ``comm``. As in local execution,
-    each trajectory seeds its own random stream from OS entropy.
+    initial walker; the other ranks pass only ``comm``. When supplied, the
+    root's walker seed selects deterministic streams by ensemble and global walker index.
 
     Returns:
         Quantum energies/weights and classical energies/weights on rank zero,
         each with shape ``(num_walkers, steps)``; None on the other ranks.
     """
-    num_walkers, quantum_steps, classical_steps, dtau, quantum_trial, classical_trial, prop, psi0 = comm.bcast(
-        inputs, root=0
-    )
+    inputs, walker_seed = comm.bcast((inputs, walker_seed), root=0)
+    num_walkers, quantum_steps, classical_steps, dtau, quantum_trial, classical_trial, prop, psi0 = inputs
     count = len(range(comm.rank, num_walkers, comm.size))
     classical_shift = classical_trial.compute_trial_energy(prop)
     timing_path = os.environ.get("AFQMC_WALKER_TIMINGS")
@@ -88,21 +89,53 @@ def mpi_afqmc(
             samples.append({
                 "ensemble": ensemble,
                 "rank_local_index": local_index,
+                "walker_id": comm.rank + local_index * comm.size,
                 "start_unix_ns": utc,
                 "elapsed_ns": time.perf_counter_ns() - start,
                 "process_cpu_ns": time.process_time_ns() - cpu,
             })
 
+    def seeded_trajectory(ensemble: int, local_index: int) -> tuple[np.ndarray, np.ndarray]:
+        # Upstream full-trajectory wrappers reseed from OS entropy on entry.
+        index = comm.rank + local_index * comm.size
+        seed_words = np.random.SeedSequence([walker_seed, ensemble, index]).generate_state(4)
+        np.random.seed(seed_words)  # ruff: ignore[numpy-legacy-random] - Both upstream step kernels draw from this RNG.
+        steps = quantum_steps if ensemble == 0 else classical_steps
+        energies = np.zeros(steps, dtype=complex)
+        weights = np.zeros(steps)
+        walker, weight = psi0.copy(), 1.0
+        for step in range(steps):
+            weights[step] = weight
+            if ensemble == 0:
+                energy, walker, weight = cqa_imag_time_propogator(
+                    dtau, quantum_trial, walker, weight, quantum_trial.E_shift
+                )
+            else:
+                energy, walker, weight = imag_time_propogator(
+                    dtau, classical_trial, walker, weight, prop, float(classical_shift.real)
+                )
+            energies[step] = energy
+            if not np.isfinite(weight) or weight < 0:
+                msg = f"Invalid weight for walker {index} at step {step}"
+                raise ValueError(msg)
+            if weight == 0:
+                break
+        return energies, weights
+
     trajectories = (
         [
             cqa_imag_time_evolution(quantum_steps, dtau, quantum_trial, quantum_trial.E_shift, psi0, 1.0)
-            for _ in walkers("shadow")
+            if walker_seed is None
+            else seeded_trajectory(0, i)
+            for i in walkers("shadow")
         ],
         [
             full_imag_time_evolution(
                 classical_steps, dtau, classical_trial, prop, classical_shift, classical_trial.psi0, 1.0
             )
-            for _ in walkers("classical")
+            if walker_seed is None
+            else seeded_trajectory(1, i)
+            for i in walkers("classical")
         ],
     )
     rank_timing = {"rank": comm.rank, "host": socket.gethostname(), "samples": samples} if timing_path else None
@@ -114,5 +147,9 @@ def mpi_afqmc(
     arrays = []
     for ensemble in range(2):
         energies, weights = zip(*(trajectory for rank, _ in gathered for trajectory in rank[ensemble]), strict=True)
-        arrays.extend((np.array(energies), np.array(weights)))
+        e, w = np.array(energies), np.array(weights)
+        if walker_seed is not None:
+            order = np.argsort([i for rank in range(comm.size) for i in range(rank, num_walkers, comm.size)])
+            e, w = e[order], w[order]
+        arrays.extend((e, w))
     return tuple(arrays)
