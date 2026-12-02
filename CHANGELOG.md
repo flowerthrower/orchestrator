@@ -16,13 +16,18 @@ This project adheres to [Semantic Versioning].
 
 ### Changed
 
+- ⬆️ Deploy [Slurm 26.11.0] with upstream fixes for job completion and
+  reservation accounting. ([#16]) ([**@burgholzer**])
 - ⬆️ Run Slurm accounting on MariaDB 13.0 and upgrade system tables when reusing
   an accounting volume. ([#10]) ([**@burgholzer**])
 
 ### Fixed
 
-- 🐛 Prevent illegal-instruction crashes when reusing the amd64 Slurm image
-  across CPU generations. ([#14]) ([**@burgholzer**])
+- 🐛 Fix compilation for paused Amazon Braket devices and for IQM Garnet when
+  its topology exposes fewer qubits than advertised. The deployment uses Amazon
+  Braket QDMI 1.4.3 and AWS SDK for C++ 1.11.936. ([#15]) ([**@burgholzer**])
+- 🐛 Build Slurm and MQT Core for baseline x86-64 so the amd64 image can run on
+  workers with different CPU features. ([#14], [#15]) ([**@burgholzer**])
 
 ## [0.1.0] - 2026-11-16
 
@@ -32,9 +37,12 @@ This project adheres to [Semantic Versioning].
 <!-- Version links -->
 
 [0.1.0]: https://github.com/munich-quantum-software/orchestrator/releases/tag/v0.1.0
+[Slurm 26.11.0]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-0-1
 
 <!-- PR links -->
 
+[#16]: https://github.com/munich-quantum-software/orchestrator/pull/16
+[#15]: https://github.com/munich-quantum-software/orchestrator/pull/15
 [#14]: https://github.com/munich-quantum-software/orchestrator/pull/14
 [#10]: https://github.com/munich-quantum-software/orchestrator/pull/10
 
