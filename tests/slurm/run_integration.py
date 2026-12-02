@@ -502,7 +502,7 @@ def test_applications() -> None:
         "--time=10",
         "--output=/jobs/afqmc-propagate.log",
         "--wrap",
-        "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1; "
+        "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 AFQMC_WALKER_TIMINGS=/jobs/afqmc/walkers.json; "
         "mpirun --bind-to core python -m mpi4py "
         "/workspace/demos/qc-afqmc/run.py --stage propagate --mpi --output /jobs/afqmc",
     ).stdout.strip()
@@ -513,6 +513,11 @@ def test_applications() -> None:
     assert summary["device"] == "mqt.ddsim.default"
     assert summary["workload"]["name"] == "smoke"
     assert summary["workers"] == 4
+    rank_timings = json.loads((RUNTIME / "jobs/afqmc/walkers.json").read_text())
+    broadcast, gather = rank_timings[0]["collectives"]
+    assert [broadcast["name"], gather["name"]] == ["comm.bcast()", "comm.gather()"]
+    assert all(record["elapsed_ns"] > 0 for record in (broadcast, gather))
+    assert all("collectives" not in rank for rank in rank_timings[1:])
     accounting = job(
         "sacct",
         "-X",

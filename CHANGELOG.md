@@ -9,8 +9,8 @@ This project adheres to [Semantic Versioning].
 
 ### Added
 
-- Record MPI trajectory times when the [AFQMC demo](demos/qc-afqmc/qmc.py)
-  runs with `AFQMC_WALKER_TIMINGS`.
+- Record MPI trajectory times and rank-zero broadcast and gather durations
+  when the [AFQMC demo](demos/qc-afqmc/qmc.py) runs with `AFQMC_WALKER_TIMINGS`.
 - Replay the H₃⁺ study's measured shadows in their saved molecular-orbital
   basis with MPI walker streams indexed independently of the rank count.
 

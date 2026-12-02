@@ -70,11 +70,17 @@ def mpi_afqmc(
         Quantum energies/weights and classical energies/weights on rank zero,
         each with shape ``(num_walkers, steps)``; None on the other ranks.
     """
+    timing_path = os.environ.get("AFQMC_WALKER_TIMINGS")
+    trace_root = bool(timing_path) and comm.rank == 0
+    if trace_root:
+        broadcast_utc = time.time_ns()
+        broadcast_start = time.perf_counter_ns()
     inputs, walker_seed = comm.bcast((inputs, walker_seed), root=0)
+    if trace_root:
+        broadcast_elapsed = time.perf_counter_ns() - broadcast_start
     num_walkers, quantum_steps, classical_steps, dtau, quantum_trial, classical_trial, prop, psi0 = inputs
     count = len(range(comm.rank, num_walkers, comm.size))
     classical_shift = classical_trial.compute_trial_energy(prop)
-    timing_path = os.environ.get("AFQMC_WALKER_TIMINGS")
     samples: list[dict[str, int | str]] = []
 
     def walkers(ensemble: str) -> Iterator[int]:
@@ -139,7 +145,16 @@ def mpi_afqmc(
         ],
     )
     rank_timing = {"rank": comm.rank, "host": socket.gethostname(), "samples": samples} if timing_path else None
+    if trace_root:
+        gather_utc = time.time_ns()
+        gather_start = time.perf_counter_ns()
     gathered = comm.gather((trajectories, rank_timing), root=0)
+    if trace_root:
+        gather_elapsed = time.perf_counter_ns() - gather_start
+        gathered[0][1]["collectives"] = [
+            {"name": "comm.bcast()", "start_unix_ns": broadcast_utc, "elapsed_ns": broadcast_elapsed},
+            {"name": "comm.gather()", "start_unix_ns": gather_utc, "elapsed_ns": gather_elapsed},
+        ]
     if comm.rank != 0:
         return None
     if timing_path:
