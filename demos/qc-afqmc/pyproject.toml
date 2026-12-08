@@ -20,7 +20,7 @@ classifiers = [
 dependencies = [
   "matplotlib>=3.11.2",
   "mpi4py>=4.1.2",
-  "mqt-core[pennylane,qiskit]>=4.2.1",
+  "mqt-core[pennylane,qiskit]>=4.3.0.dev0",
   "numba>=0.68",
   "numpy>=2.5.4",
   "openfermion>=1.8.1",
@@ -30,3 +30,6 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+mqt-core = { git = "https://github.com/munich-quantum-toolkit/core.git", rev = "157651c61916e4b8f439706c19bb7e56bad34d47" }
