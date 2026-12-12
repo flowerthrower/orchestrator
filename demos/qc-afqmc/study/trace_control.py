@@ -1,0 +1,150 @@
+"""Compare traced and baseline preparation or submission of the same singleton circuit."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from time import perf_counter_ns
+
+from plot_timings import read_records
+
+
+def observation(run, device, traced):
+    events = {row["event"]: row for row in read_records(run / "measure.jsonl")}
+    receipt, = read_records(run / "accepted-jobs.jsonl")
+    circuit, = receipt["circuits"]
+    stage, workload = events["stage_start"], events["measurement_start"]
+    counts = json.loads((run / "measurements.json").read_text())
+    histogram, = counts["output"]
+    if ("measurement_end" not in events or workload["shadows"] != 1 or workload["batch_size"] != 1
+            or workload["timing_baseline"] != (not traced) or workload["native_trace"] != traced
+            or receipt["device"] != device or workload["execution_device"] != device
+            or circuit["corpus_index"] != 0 or sum(histogram.values()) != workload["shots"]
+            or not stage["slurm_job_id"]):
+        raise ValueError(f"{run}: expected a completed singleton control on {device}")
+    traces = ["native.jsonl"] + (["aws-sdk.jsonl"] if device.startswith("amazon.braket.") else [])
+    for filename in traces:
+        path = run / filename
+        if (path.is_file() and path.stat().st_size > 0) != traced:
+            raise ValueError(f"{run}: unexpected or missing {filename} for this timing mode")
+    returned, read = events["submission_return"], events["batch_counts_received"]
+    start = returned["submit_start_ns"]
+    metrics = {
+        "device_open_ms": (events["device_open_end"]["monotonic_ns"] - events["device_open_start"]["monotonic_ns"]) / 1e6,
+        "submit_call_ms": (returned["submit_end_ns"] - start) / 1e6,
+        "submit_to_id_ms": (events["submission_accepted"]["id_return_ns"] - start) / 1e6,
+        "wait_to_terminal_ms": (events["terminal_observed"]["monotonic_ns"] - events["collection_start"]["monotonic_ns"]) / 1e6,
+        "retrieval_ms": (read["retrieval_end_ns"] - read["retrieval_start_ns"]) / 1e6,
+        "submit_to_counts_ms": (read["retrieval_end_ns"] - start) / 1e6,
+        "submit_to_counts_process_cpu_ms": read["submit_to_counts_process_cpu_ns"] / 1e6,
+        "verify_and_archive_ms": (events["collection_end"]["monotonic_ns"] - read["retrieval_end_ns"]) / 1e6,
+    }
+    return {
+        "device": device, "hostname": stage["hostname"], "slurm_job_id": stage["slurm_job_id"],
+        "manifest_sha256": receipt["manifest_sha256"], "payload_sha256": circuit["payload_sha256"],
+        "shots": workload["shots"], "provider_revision": workload["provider_revision"],
+        "poll_interval_seconds": workload["poll_interval_seconds"], "polling_policy": workload["polling_policy"],
+    }, {
+        "job_id": receipt["job_id"], "calibration_id": workload.get("calibration_id"),
+        "polls": events["terminal_observed"]["poll_count"], "start_unix_ns": stage["unix_ns"], "metrics": metrics,
+    }
+
+
+def preparation_control(corpus, arguments):
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--shadows", type=int)
+    parser.add_argument("--live-qdmi", action="store_true")
+    parser.add_argument("--molecule")
+    parser.add_argument("--aws-backend")
+    args, _ = parser.parse_known_args(arguments)
+    if not (args.shadows == 1 and args.live_qdmi and args.molecule == "h3plus" and args.aws_backend == "emerald"):
+        raise ValueError("Preparation control requires one H3+ shadow on live EQE and Emerald targets.")
+    dest = corpus.parent / "control" / "preparation.json"
+    result = {"observations_per_mode": 1, "order": ["traced", "baseline"],
+              "hostname": socket.gethostname(), "slurm_job_id": os.getenv("SLURM_JOB_ID"),
+              "scope": "Process launch through paired preparation exit, including live discovery, chemistry, compilation, validation and output.",
+              "interpretation": "The difference also includes service response variability and OS/filesystem cache warming."}
+    manifests = {}
+    baseline_dir = corpus.with_name(corpus.name + "-baseline")
+    try:
+        for mode, directory in (("traced", corpus), ("baseline", baseline_dir)):
+            command = [sys.executable, "-u", Path(__file__).with_name("prepare_paired.py"), *arguments, "--output", directory]
+            if mode == "baseline":
+                command.append("--timing-baseline")
+            start = perf_counter_ns()
+            status = subprocess.run(command).returncode
+            result[mode] = {"elapsed_ms": (perf_counter_ns() - start) / 1e6, "exit_code": status}
+            if status:
+                raise RuntimeError(f"{mode} preparation exited with {status}")
+            manifest = json.loads((directory / "manifest.json").read_text())
+            if manifest["shadows"] != 1 or any(len(entries) != 1 for entries in manifest["artifacts"].values()):
+                raise ValueError(f"{mode} preparation requires one compiled shadow per target")
+            manifests[mode] = manifest
+            result[mode]["calibration_ids"] = {k: v["calibration_id"] for k, v in manifest["devices"].items()}
+            for label, files in (("shared", ["compile.jsonl"]), ("eqe", ["compile.jsonl", "native.jsonl"]),
+                                 ("emerald", ["compile.jsonl", "native.jsonl", "aws-sdk.jsonl"])):
+                for filename in files:
+                    path = directory / "compile" / label / filename
+                    if (path.exists() and path.stat().st_size > 0) != (mode == "traced"):
+                        raise ValueError(f"{mode} preparation produced unexpected trace state for {path}")
+        traced, baseline = manifests["traced"], manifests["baseline"]
+        for key in ("provenance", "versions", "core_revision", "upstream_revision", "molecule", "trial", "seed", "shots", "Q_save",
+                    "common_connectivity", "mapping_trials", "native_circuits", "artifacts"):
+            if traced[key] != baseline[key]:
+                raise ValueError(f"Traced and baseline preparation differ at {key}")
+        for label in ("eqe", "emerald"):
+            for key in ("device_id", "mapping", "mapping_names"):
+                if traced["devices"][label][key] != baseline["devices"][label][key]:
+                    raise ValueError(f"Traced and baseline {label} preparation differ at {key}")
+            payload = traced["artifacts"][label][0]["file"]
+            if (corpus / payload).read_bytes() != (baseline_dir / payload).read_bytes():
+                raise ValueError(f"Traced and baseline payload bytes differ for {label}")
+        result["payload_sha256"] = {arm: entries[0]["sha256"] for arm, entries in traced["artifacts"].items()}
+        result["calibration_ids_changed"] = result["traced"]["calibration_ids"] != result["baseline"]["calibration_ids"]
+        result["traced_minus_baseline_ms"] = result["traced"]["elapsed_ms"] - result["baseline"]["elapsed_ms"]
+    except Exception as error:
+        result["error"] = str(error)
+        raise
+    finally:
+        dest.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        print(dest.resolve())
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--preparation":
+        preparation_control(Path(sys.argv[2]), sys.argv[3:])
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="Contains eqe/ and emerald/, each with traced/ and baseline/")
+    root = parser.parse_args().directory
+    result = {"observations_per_mode_per_device": 1,
+              "interpretation": "Traced minus baseline includes provider queue, transport and execution variability."}
+    prep = root / "preparation.json"
+    if prep.is_file():
+        result["preparation"] = json.loads(prep.read_text())
+        if "error" in result["preparation"]:
+            raise ValueError(f"{prep}: {result['preparation']['error']}")
+    for arm, device in (("eqe", "iqm.default"), ("emerald", "amazon.braket.iqm.emerald")):
+        pair = root / arm
+        workload, traced = observation(pair / "traced", device, True)
+        other, baseline = observation(pair / "baseline", device, False)
+        if workload != other or traced["job_id"] == baseline["job_id"]:
+            raise ValueError(f"{arm}: controls must use independent jobs with matching input, host and configuration")
+        result[arm] = {"workload": workload, "traced": traced, "baseline": baseline,
+                       "traced_minus_baseline_ms": {k: v - baseline["metrics"][k] for k, v in traced["metrics"].items()}}
+    if any(result["eqe"]["workload"][k] != result["emerald"]["workload"][k] for k in ("manifest_sha256", "shots")):
+        raise ValueError("Both devices must use circuit zero of the same corpus at the same shot count")
+    for arm in ("eqe", "emerald"):
+        pair = root / arm
+        subprocess.run([sys.executable, Path(__file__).with_name("plot_timings.py"), pair / "traced",
+                        "--compare-with", pair / "baseline", "-o", pair / "event-browser.html"], check=True)
+    dest = root / "trace-control.json"
+    dest.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    print(dest.resolve())
+
+
+if __name__ == "__main__":
+    main()

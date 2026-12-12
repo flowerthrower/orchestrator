@@ -1,3 +1,4 @@
 [submodule "demos/qc-afqmc/upstream"]
 	path = demos/qc-afqmc/upstream
-	url = https://github.com/amazon-braket/amazon-braket-examples.git
+	url = https://github.com/flowerthrower/amazon-braket-examples.git
+	branch = study/beast-afqmc

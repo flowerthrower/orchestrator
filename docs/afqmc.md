@@ -102,10 +102,11 @@ configuration interaction for the same small molecule. Finite-shadow error and
 AFQMC systematic biases are not eliminated by a successful workflow. Container
 nodes share one host; MPI execution is not a scaling measurement.
 
-Propagation draws fresh OS entropy, independently of the quantum measurement
-seed. Local and MPI execution both use upstream full-trajectory routines, which
-initialize one stream per trajectory. Quantum and Hartree–Fock trials do not
-replay the same random numbers, and walkers are not branched or resampled.
+MPI propagation derives one stream per walker and ensemble from the quantum
+measurement seed, so a rerun with any number of ranks repeats the trajectories.
+Local execution uses upstream full-trajectory routines, which draw fresh OS
+entropy per trajectory. Quantum and Hartree–Fock trials do not replay the same
+random numbers, and walkers are not branched or resampled.
 
 Pointwise walker standard errors describe sampling at one imaginary-time point
 conditional on the retained shadow trial. They exclude finite-shadow

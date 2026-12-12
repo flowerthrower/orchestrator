@@ -19,9 +19,9 @@ rotation. `--bond-length` changes the H₂ geometry; propagation reads it from t
 saved measurements. The Slurm scripts request 2 GiB for measurement and four MPI
 ranks for propagation. Upstream `QTrial` reconstructs matchgate overlaps from
 the measured shadows at each walker evaluation. Allow sufficient time for this
-classical continuation. Propagation uses fresh OS entropy per upstream
-trajectory, locally and with MPI; the quantum preparation and sampling `--seed`
-does not seed it.
+classical continuation. MPI propagation derives one random stream per walker
+from the measurement `--seed`, independent of the number of ranks. Local
+propagation uses fresh OS entropy per upstream trajectory.
 
 The `upstream/` submodule is an active dependency, not just a source credit:
 `qmc.py` imports its chemistry, trial-state, shadow-collection, and walker

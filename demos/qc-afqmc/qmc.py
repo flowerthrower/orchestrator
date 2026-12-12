@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -64,7 +65,10 @@ def mpi_afqmc(
     Rank zero supplies ``inputs`` as walker count, quantum steps, classical
     steps, time step, quantum trial, classical trial, chemical properties, and
     initial walker; the other ranks pass only ``comm``. When supplied, the
-    root's walker seed selects deterministic streams by ensemble and global walker index.
+    root's walker seed selects deterministic streams by ensemble and global walker
+    index, so the result does not depend on the number of ranks. A seeded walker
+    whose weight turns negative or non-finite stops, and its later weights are
+    NaN: the other walkers finish and the caller decides what to do.
 
     Returns:
         Quantum energies/weights and classical energies/weights on rank zero,
@@ -122,8 +126,11 @@ def mpi_afqmc(
                 )
             energies[step] = energy
             if not np.isfinite(weight) or weight < 0:
-                msg = f"Invalid weight for walker {index} at step {step}"
-                raise ValueError(msg)
+                # Stopping here would end every rank and lose a day of propagation. Mark the rest
+                # of this walker instead: the caller saves all walkers and then rejects the run.
+                sys.stderr.write(f"Invalid weight for walker {index} of ensemble {ensemble} at step {step}\n")
+                weights[step + 1 :] = np.nan
+                break
             if weight == 0:
                 break
         return energies, weights

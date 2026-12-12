@@ -23,13 +23,7 @@ from typing import TYPE_CHECKING
 
 sys.path.insert(
     0,
-    os.environ.get(
-        "AFQMC_STUDY_SOURCE",
-        str(
-            Path(__file__).resolve().parent
-            / "upstream/examples/hybrid_quantum_algorithms/Quantum_Monte_Carlo_Chemistry"
-        ),
-    ),
+    str(Path(__file__).resolve().parent / "upstream/examples/hybrid_quantum_algorithms/Quantum_Monte_Carlo_Chemistry"),
 )
 
 import numpy as np
@@ -107,7 +101,7 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
     """Reconstruct the trial from saved shadows, propagate walkers, and save results.
 
     Raises:
-        ValueError: If the H₃⁺ experiment sources or reconstructed chemistry differ from the measurement.
+        ValueError: If the reconstructed H₃⁺ chemistry differs from the measurement.
     """
     start_unix_ns = time.time_ns()
     start = time.perf_counter_ns()
@@ -120,11 +114,8 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
     shadow = shadow_from_json(measurements["output"], measurements["Q_save"])
     is_h3plus = molecule.get("molecule") == "H3+"
     if is_h3plus:
-        from h3plus import build_chemistry  # ruff: ignore[import-outside-top-level] - Supplied by the BEAST H₃⁺ study.
+        from afqmc.h3plus import build_chemistry  # ruff: ignore[import-outside-top-level] - H₃⁺ only.
 
-        if comm is None or not os.environ.get("AFQMC_STUDY_SOURCE"):
-            msg = "Use the H3+ MPI propagation job with its corrected AFQMC source."
-            raise ValueError(msg)
         prop, rebuilt = build_chemistry(mo_coeff=molecule["mo_coeff"])
         for key in (
             "basis",
@@ -162,10 +153,18 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
         results = mpi_afqmc(
             comm,
             (num_walkers, quantum_steps, classical_steps, DTAU, quantum_trial, classical_trial, prop, psi0),
-            walker_seed=measurements["seed"] if is_h3plus else None,
+            walker_seed=measurements["seed"],
         )
         assert results is not None
         quantum_local, quantum_weights, classical_local, classical_weights = results
+        # Keep the walkers before any check below can discard hours of propagation.
+        np.savez_compressed(
+            args.output / "walkers.npz",
+            quantum_local_energies=quantum_local,
+            quantum_weights=quantum_weights,
+            classical_local_energies=classical_local,
+            classical_weights=classical_weights,
+        )
     else:
         workers = min(args.workers, num_walkers)
         quantum_local, quantum_weights = local_afqmc(
@@ -220,11 +219,12 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
         "final_classical_energy": float(classical_energy[-1]),
         "versions": {name: version(name) for name in ("mqt-core", "pennylane", "pyscf")},
     }
-    if is_h3plus:
+    if comm is not None:
         summary["walker_seed"] = measurements["seed"]
         summary["walker_rng"] = (
             "np.random.seed(SeedSequence([walker_seed, ensemble, walker_id]).generate_state(4)); shadow=0 classical=1"
         )
+    if "upstream_revision" in measurements:
         summary["upstream_revision"] = measurements["upstream_revision"]
     if os.environ.get("AFQMC_WALKER_TIMINGS"):
         summary["propagation_start_unix_ns"] = start_unix_ns
@@ -271,7 +271,7 @@ def main() -> None:
         "--seed",
         type=int,
         default=7,
-        help="Quantum preparation and sampling seed (default: 7); propagation uses OS entropy.",
+        help="Quantum preparation and sampling seed (default: 7); it also seeds MPI walkers, local ones use OS entropy.",
     )
     parser.add_argument(
         "--workers", type=int, default=1, help="Local AFQMC worker processes (default: 1; ignored with MPI)."

@@ -1,0 +1,219 @@
+"""Audit a finished study run: provider jobs, payloads, results and, for a smoke run, timing coverage."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+from plot_timings import read_records
+from prepare_paired import validate_prepared, write_json
+from verify_wire import verify
+
+DEVICES = {"eqe": "iqm.default", "sv1": "amazon.braket.sv1", "emerald": "amazon.braket.iqm.emerald"}
+REHEARSAL_DEVICES = {"eqe": "study.offline.iqm", "emerald": "mqt.ddsim.default"}
+HTTP_EVENTS = {"eqe": {"cpr::Session::Get", "cpr::Session::Post"},
+               "emerald": {"Aws::Http::CurlHttpClient::MakeRequest"}}
+
+
+def audit_arm(pair, arm, manifest, manifest_hash, plan, shots, propagated=True):
+    """Check that the accepted provider jobs cover the planned circuits exactly once."""
+    backend = "eqe" if arm == "eqe-single" else arm
+    pipeline = json.loads((pair / f"{arm}-pipeline.json").read_text())
+    if not pipeline["all_batch_scripts_succeeded"]:
+        raise ValueError(f"partial report. Check the job IDs in {pair / 'jobs.tsv'} and rerun report after completion.")
+    run = pair / arm
+    receipts = [json.loads(line) for line in (run / "accepted-jobs.jsonl").read_text().splitlines()]
+    result = json.loads((run / "measurements.json").read_text())
+    groups = [[c["corpus_index"] for c in receipt["circuits"]] for receipt in receipts]
+    ids = [receipt["job_id"] for receipt in receipts]
+    sizes = [manifest["shadows"]] if arm == "eqe-single" else plan["batch_sizes"]
+    total = sum(sizes)
+    device = REHEARSAL_DEVICES[backend] if result["simulated"] else DEVICES[backend]
+    if ([len(group) for group in groups] != sizes or [i for group in groups for i in group] != list(range(total))
+            or result["device"] != device or any(r["device"] != device for r in receipts)
+            or len(set(ids)) != len(ids) or not all(ids)
+            or len(result["output"]) != total or any(sum(counts.values()) != shots for counts in result["output"])):
+        raise ValueError("unexpected device, provider jobs, circuits or shots")
+    payload_hashes = [c["payload_sha256"] for receipt in receipts for c in receipt["circuits"]]
+    if (result["manifest_sha256"] != manifest_hash or any(r["manifest_sha256"] != manifest_hash for r in receipts)
+            or payload_hashes != [a["sha256"] for a in manifest["artifacts"][backend]]):
+        raise ValueError("submission receipts do not match the saved compiler corpus")
+    facts = {"backend": backend, "run": run, "pipeline": pipeline, "ids": ids, "total": total, "result": result}
+    if not propagated:
+        return facts
+    summary = json.loads((run / "summary.json").read_text())
+    if summary["manifest_sha256"] != manifest_hash or summary.get("walker_seed") != manifest["seed"]:
+        raise ValueError("propagation used other measurements or an unexpected walker seed")
+    for name in ("results.npz", "walkers.npz", "energies.png", summary["walker_timing_file"]):
+        if not (run / name).is_file() or not (run / name).stat().st_size:
+            raise ValueError(f"missing propagation output {name}")
+    return {**facts, "summary": summary}
+
+
+def recovery_checks(facts, rehearsal):
+    """Name what the interrupted measurement and its resumption did not do as planned."""
+    run, ids, total = facts["run"], facts["ids"], facts["total"]
+    first = list(read_records(run / "measure.jsonl"))
+    second = list(read_records(run / "measure.resume-1.jsonl"))
+    names = [row["event"] for row in second]
+    accepted = [row["job_id"] for row in first if row["event"] == "submission_accepted"]
+    reattached = [row["job_id"] for row in second if row["event"] == "reattach_start"]
+    checks = {
+        "the first process stopped with two jobs accepted and one collected": (
+            accepted == ids and len(ids) == 2
+            and [row["event"] for row in first].count("collection_end") == 1
+            and any(row["event"] == "measurement_failed" and row["error_type"] == "SystemExit" for row in first)),
+        "the second process restored the collected batch from disk": names.count("batch_restored") == 1,
+        "the second process found the accepted job again and sent nothing": (
+            reattached == ids[1:] and "submission_start" not in names
+            and any(row.get("name") == "device.retrieve_job_by_id()" for row in second)),
+        "every histogram arrived once": (
+            all((run / f"raw-counts-{index:04d}.json").is_file() for index in range(total))
+            and facts["result"].get("resumed_attempts") == 1 and "measurement_end" in names),
+    }
+    if not rehearsal:
+        native = [list(read_records(run / name)) for name in ("native.jsonl", "native.resume-1.jsonl")]
+        checks["native traces of both processes"] = (
+            {row["remote_id"] for row in native[0] if row["event"] == "accepted"} == set(ids)
+            and any(row["event"] == "session_init" for row in native[1])
+            and ids[1] in {row["remote_id"] for row in native[1] if row["event"] == "provider_timing"})
+    return [name for name, passed in checks.items() if not passed], sorted(checks)
+
+
+def smoke_coverage(pair, arm, facts, layout, rehearsal):
+    """Name every timing source that a full run relies on and that this smoke run did not produce."""
+    backend, run, pipeline, ids, total = (facts[key] for key in ("backend", "run", "pipeline", "ids", "total"))
+    summary, result = facts["summary"], facts["result"]
+    corpus = pair / "corpus"
+    measure_events = list(read_records(run / "measure.jsonl"))
+    labels = {row.get("name", row["event"]) for row in measure_events}
+    counts = [row["program_index"] for row in measure_events if row.get("name") == "job.get_counts()"]
+    sizes = [receipt_size for receipt_size in
+             (len(json.loads(line)["circuits"]) for line in (run / "accepted-jobs.jsonl").read_text().splitlines())]
+    ranks = json.loads((run / summary["walker_timing_file"]).read_text())
+    collectives = {call["name"] for rank in ranks for call in rank.get("collectives", [])}
+    samples = [sample for rank in ranks for sample in rank["samples"]]
+    walkers = result["workload"]["walkers"]
+    logs = pair.parent
+    while not (logs / "logs").is_dir() and logs != logs.parent:
+        logs = logs.parent
+    logs = logs / "logs"
+    checks = {
+        "Slurm submission and queue": all(
+            "elapsed_ns" in job["submission"] and job["attempts"]
+            and {"submit_to_start", "sbatch_ack_to_batch_start"} & job["attempts"][-1]["queue_seconds"].keys()
+            for job in pipeline["jobs"]),
+        "Slurm stage marks": all(
+            {"batch_start", "payload_start", "payload_exit", "batch_exit"} <= job["attempts"][-1]["events"].keys()
+            for job in pipeline["jobs"] if job["attempts"]),
+        "node and scheduler snapshots": all(
+            any(logs.glob(f"paired-*-{job['job_id']}.attempt-*.{kind}.txt")) for job in pipeline["jobs"]
+            for kind in ("allocation", "host", "slurm-env")),
+        "submission, waiting and archiving": {
+            "device.submit_job()", "job.id", "submission_accepted", "job.check()", "terminal_observed",
+            "collection_end", "measurement_end"} <= labels,
+        "individual histogram timings": counts == [i for size in sizes for i in range(size)] and any(
+            "first_counts_ns" in row and "retrieval_end_ns" in row for row in measure_events),
+        "MPI ranks, nodes and collectives": (
+            len(ranks) == layout["ntasks"] and len({rank["host"] for rank in ranks}) == layout["nodes"]
+            and collectives == {"comm.bcast()", "comm.gather()"}),
+        "one timing per walker and ensemble": (
+            sorted((s["ensemble"], s["walker_id"]) for s in samples)
+            == sorted((ensemble, i) for ensemble in ("classical", "shadow") for i in range(walkers))),
+        "rank-zero phases": {"load_shadows_chemistry_and_trials", "propagation_call_including_collectives",
+                             "validation_reduction_and_save_arrays"} <= summary.get("rank_zero_elapsed_ns", {}).keys(),
+    }
+    if not rehearsal:
+        compiler = corpus / "compile" / backend
+        compile_events = list(read_records(compiler / "compile.jsonl"))
+        compile_calls = [row.get("name", row["event"]) for row in compile_events]
+        checks["compiler dispatch and serialization"] = all(
+            compile_calls.count(name) == total for name in ("worker_round_trip", "compile_program()", "serialize_program()"))
+        if len(json.loads((corpus / "manifest.json").read_text())["devices"]) == 2:
+            checks["pinned parallel compilation"] = "compiler_placement" in compile_calls
+        wire = verify(corpus, run, backend)
+        checks["wire verification"] = wire["verified_circuits"] == total and wire["job_ids"] == ids
+        for directory in (compiler, run):
+            native = list(read_records(directory / "native.jsonl"))
+            http_file = "native.jsonl" if backend == "eqe" else "aws-sdk.jsonl"
+            checks[f"QDMI and HTTP traces in {directory.name} {directory.parent.name}"] = (
+                any(row["event"] == "session_init" for row in native)
+                and any(row["event"] in HTTP_EVENTS[backend] for row in read_records(directory / http_file)))
+        native = list(read_records(run / "native.jsonl"))
+        checks["native record of every accepted job"] = (
+            {row["remote_id"] for row in native if row["event"] == "accepted"} == set(ids))
+        checks["provider timestamps of every job"] = (
+            {row["remote_id"] for row in native if row["event"] == "provider_timing"} >= set(ids))
+        write_json(run / "wire-verification.json", wire)
+    return [name for name, passed in checks.items() if not passed], sorted(checks)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pair", type=Path)
+    parser.add_argument("arms", nargs="+")
+    args = parser.parse_args()
+    pair, corpus = args.pair, args.pair / "corpus"
+    protocol = (pair / "protocol.txt").read_text().strip()
+    smoke = protocol.endswith("-smoke")
+    recovery = protocol.endswith("-recovery")
+    plan = json.loads((corpus / "paired-plan.json").read_text())
+    rehearsal = bool(plan.get("offline_rehearsal"))
+    manifest_bytes = (corpus / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    manifest_hash = sha256(manifest_bytes).hexdigest()
+    layout = None
+    if not recovery:
+        layout = dict(flag.lstrip("-").split("=") for flag in (pair / "walker-layout.txt").read_text().split())
+        layout = {"nodes": int(layout["nodes"]), "ntasks": int(layout["ntasks"])}
+    report = {"protocol": protocol, "rehearsal": rehearsal, "manifest_sha256": manifest_hash, "arms": {}}
+    failed = False
+    for arm in args.arms:
+        try:
+            facts = audit_arm(pair, arm, manifest, manifest_hash, plan, plan["shots_per_circuit"], not recovery)
+            entry = {"circuits": facts["total"], "shots": plan["shots_per_circuit"] * facts["total"],
+                     "provider_jobs": facts["ids"], "resumed_attempts": facts["result"].get("resumed_attempts", 0)}
+            if not recovery:
+                entry.update({key: facts["summary"][key] for key in
+                              ("final_quantum_energy", "final_classical_energy", "fci_energy", "hartree_fock_energy")})
+            if recovery:
+                missing, checked = recovery_checks(facts, rehearsal)
+                entry["recovery_checks"] = checked
+                if missing:
+                    raise ValueError(f"the recovery drill failed: {'; '.join(missing)}")
+                print(f"{arm}: recovery verified: {'; '.join(checked)}")
+            elif smoke and (entry["resumed_attempts"] or any(job["superseded"] for job in facts["pipeline"]["jobs"])):
+                entry["smoke_checks"] = "skipped: timing coverage is checked on an uninterrupted smoke run only"
+                print(f"{arm}: results verified. Timing coverage is not checked after a resume or a repeated stage.")
+            elif smoke:
+                missing, checked = smoke_coverage(pair, arm, facts, layout, rehearsal)
+                entry["smoke_checks"] = checked
+                if missing:
+                    raise ValueError(f"missing smoke timing coverage: {', '.join(missing)}")
+                print(f"{arm}: verified {len(checked)} timing sources: {'; '.join(checked)}")
+            if entry["resumed_attempts"] and not recovery:
+                print(f"{arm}: resumed {entry['resumed_attempts']} time(s); the timeline shows the first attempt, "
+                      "later ones are in measure.resume-N.jsonl")
+            print(f"{arm}: {entry['circuits']} circuits, {entry['shots']} shots across {len(facts['ids'])} provider job(s)")
+            report["arms"][arm] = entry
+        except (OSError, KeyError, ValueError) as error:
+            failed = True
+            report["arms"][arm] = {"error": f"{type(error).__name__}: {error}"}
+            print(f"{arm}: {type(error).__name__}: {error}", file=sys.stderr)
+    if manifest.get("validation") == "post-run":
+        try:
+            report["payload_audit"] = validate_prepared(corpus)
+            write_json(corpus / "validation.json", report["payload_audit"])
+            print(f"Post-run audit verified payloads and readout mappings for "
+                  f"{report['payload_audit']['verified_circuits']} circuits.")
+        except (OSError, KeyError, ValueError) as error:
+            failed = True
+            report["payload_audit"] = {"error": f"{type(error).__name__}: {error}"}
+            print(f"payload audit: {error}", file=sys.stderr)
+    write_json(pair / "audit.json", report)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

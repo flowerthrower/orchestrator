@@ -1,0 +1,8 @@
+{"event": "rehearsal_placeholder", "value": "Limits for the simulator rehearsal only. A hardware run reads Emerald's own capabilities."}
+{"event": "physical_qubits", "value": 1}
+{"event": "verbatim", "value": 1}
+{"event": "shots_minimum", "value": 1}
+{"event": "shots_maximum", "value": 20000}
+{"event": "maximum_executables", "value": 100}
+{"event": "minimum_total_shots", "value": 1}
+{"event": "maximum_total_shots", "value": 1000000}
