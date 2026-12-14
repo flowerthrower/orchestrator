@@ -14,6 +14,8 @@ DEVICES = {"eqe": "iqm.default", "sv1": "amazon.braket.sv1", "emerald": "amazon.
 REHEARSAL_DEVICES = {"eqe": "study.offline.iqm", "emerald": "mqt.ddsim.default"}
 HTTP_EVENTS = {"eqe": {"cpr::Session::Get", "cpr::Session::Post"},
                "emerald": {"Aws::Http::CurlHttpClient::MakeRequest"}}
+# One record per HTTP exchange with its sizes and the server's Date header beside the node's UTC clock.
+TRANSFER_EVENTS = {"eqe": "http_transfer", "emerald": "curl_transfer_info"}
 
 
 def audit_arm(pair, arm, manifest, manifest_hash, plan, shots, propagated=True):
@@ -124,6 +126,9 @@ def smoke_coverage(pair, arm, facts, layout, rehearsal):
         "rank-zero phases": {"load_shadows_chemistry_and_trials", "propagation_call_including_collectives",
                              "validation_reduction_and_save_arrays"} <= summary.get("rank_zero_elapsed_ns", {}).keys(),
     }
+    sent = {row["first_program"] for row in measure_events if row["event"] == "submission_start"}
+    checks["device state before every batch"] = sent <= {
+        row.get("first_program") for row in measure_events if row["event"] == "device_availability"}
     if not rehearsal:
         compiler = corpus / "compile" / backend
         compile_events = list(read_records(compiler / "compile.jsonl"))
@@ -140,6 +145,9 @@ def smoke_coverage(pair, arm, facts, layout, rehearsal):
             checks[f"QDMI and HTTP traces in {directory.name} {directory.parent.name}"] = (
                 any(row["event"] == "session_init" for row in native)
                 and any(row["event"] in HTTP_EVENTS[backend] for row in read_records(directory / http_file)))
+        checks["transfer sizes and server time of HTTP requests"] = any(
+            row["event"] == TRANSFER_EVENTS[backend] and row.get("server_date")
+            for row in read_records(run / ("native.jsonl" if backend == "eqe" else "aws-sdk.jsonl")))
         native = list(read_records(run / "native.jsonl"))
         checks["native record of every accepted job"] = (
             {row["remote_id"] for row in native if row["event"] == "accepted"} == set(ids))

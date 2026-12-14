@@ -28,7 +28,7 @@ POLL_INTERVAL_SECONDS = 1
 POLL_ERROR_TOLERANCE_SECONDS = 1800
 RETRIEVAL_ATTEMPTS = 5
 RETRIEVAL_BACKOFF_SECONDS = float(os.environ.get("STUDY_RETRIEVAL_BACKOFF_SECONDS", 5))
-AWS_SDK_TRACE_BUILD = "aws-sdk-cpp/1.11.946 curl timing v2"
+AWS_SDK_TRACE_BUILD = "aws-sdk-cpp/1.11.946 curl timing v3"
 SOURCES_LOCK = Path(__file__).with_name("sources.lock")
 
 
@@ -522,9 +522,9 @@ def main():
         if args.backend == "eqe" and not args.simulate:
             with capture.call("device.query_custom_property()"):
                 calibration_id = device.query_custom_property(CustomProperty.CUSTOM1, str)
-        availability = {}
-        if not args.simulate:
-            # Recorded for the analysis only: BUSY is routine on both devices and no reason to stop.
+        def record_availability(**where):
+            """Device status and queue length, for the analysis only: BUSY is routine and no reason to stop."""
+            availability = {}
             for query in ("status", "queue_length"):
                 try:
                     with capture.call(f"device.{query}()"):
@@ -532,7 +532,9 @@ def main():
                     availability[query] = getattr(value, "name", value)
                 except Exception as error:  # noqa: BLE001 - a missing property must not stop a paid run
                     availability[query] = f"unavailable: {type(error).__name__}: {str(error)[:200]}"
-            capture.event("device_availability", **availability)
+            capture.event("device_availability", **where, **availability)
+
+        record_availability()
         capture.event(
             "measurement_start", **workload, **sdk_metadata, compilation=compilation,
             preparation_seed=manifest["seed"], sampling_seed=manifest["seed"] if args.simulate else None,
@@ -596,6 +598,8 @@ def main():
                     job = status = receipt = None
                     previous = previous[:position]
             if job is None:
+                # Before each batch, outside the timed submission, so a slow batch can be set against the queue.
+                record_availability(first_program=first)
                 capture.event("submission_start", first_program=first, programs=len(batch),
                               circuits=[dict(size, input_bytes=n) for size, n in
                                         zip(sizes[first:first + len(batch)], payload_sizes[first:first + len(batch)], strict=True)],

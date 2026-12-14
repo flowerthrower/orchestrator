@@ -988,7 +988,7 @@ def read_native_trace(run, device_id, provider_records):
             for row in read_records(native_path):
                 if row["event"] == "provider_timing":
                     provider_records.append(row)
-                else:
+                elif row["event"] != "http_transfer":  # sizes and server time, kept in the file for the analysis
                     yield row
     records = driver_records()
     sdk_path = run / "aws-sdk.jsonl"
