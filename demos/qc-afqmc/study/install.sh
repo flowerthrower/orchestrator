@@ -102,7 +102,8 @@ compiler_sdk() {
             curl -fsSL --retry 3 "$mlir_url" -o "$tmp/sdk.tar.zst"
             (cd "$tmp" && echo "$mlir_sha256  sdk.tar.zst" | sha256sum --check)
             mkdir "$tmp/sdk"
-            tar --zstd -xf "$tmp/sdk.tar.zst" -C "$tmp/sdk"
+            # The archive uses a 2 GiB window; plain zstd refuses anything above 128 MiB.
+            zstd -dc --long=31 "$tmp/sdk.tar.zst" | tar -xf - -C "$tmp/sdk"
             mv "$tmp/sdk" "$sdk"
         fi
     ) 9> "$root/$mlir_version.lock"
