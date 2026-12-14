@@ -34,7 +34,8 @@ probe="$study_code/preflight_probe.py"
 if [[ $kind == mpi ]]; then
     study_runtime mpi || { echo 'preflight-job FAIL modules and environment for MPI'; exit 1; }
     study_stage_snapshot
-    step mpirun uv run --no-project --active mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS" \
+    study_mpi_launch
+    step mpirun uv run --no-project --active "${mpi_launch[@]}" \
         "$VIRTUAL_ENV/bin/python" -u -m mpi4py "$probe" mpi "$SLURM_NNODES"
     exit "$failed"
 fi

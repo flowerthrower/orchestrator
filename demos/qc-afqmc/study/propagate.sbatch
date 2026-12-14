@@ -43,7 +43,8 @@ for file in summary.json results.npz walkers.npz energies.png; do
 done
 
 export AFQMC_WALKER_TIMINGS="$output/walkers-$attempt.json"
-study_stage_command --label mpirun uv run --no-project --active mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS" \
+study_mpi_launch
+study_stage_command --label mpirun uv run --no-project --active "${mpi_launch[@]}" \
     "$VIRTUAL_ENV/bin/python" -u -m mpi4py \
     "$study/orchestrator/demos/qc-afqmc/run.py" \
     --stage propagate --mpi --output "$output"

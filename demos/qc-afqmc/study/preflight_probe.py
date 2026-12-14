@@ -227,7 +227,7 @@ def mpi(nodes):
     if total != expected:
         raise RuntimeError("MPI collectives returned a wrong sum")
     if len(hosts) != nodes:
-        raise RuntimeError(f"Expected ranks on {nodes} nodes; mpirun started them on {len(hosts)}")
+        raise RuntimeError(f"Expected ranks on {nodes} nodes; the MPI launcher started them on {len(hosts)}")
     if shared:
         raise RuntimeError(f"Ranks share cores instead of being pinned: {[(r, h, c) for r, h, c, _ in rows]}")
     return 0

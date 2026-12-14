@@ -165,3 +165,14 @@ study_stage_command() {
     study_stage_mark payload_exit "$status" "$label"
     return "$status"
 }
+
+# The command that starts one process per Slurm task for MPI. Open MPI's mpirun needs
+# Slurm support or ssh between nodes; a site with neither sets STUDY_MPI_LAUNCH=srun,
+# and Slurm starts the ranks through PMIx.
+study_mpi_launch() {
+    if [[ ${STUDY_MPI_LAUNCH:-mpirun} == srun ]]; then
+        mpi_launch=(srun --mpi=pmix --cpu-bind=cores --ntasks="$SLURM_NTASKS")
+    else
+        mpi_launch=(mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS")
+    fi
+}
