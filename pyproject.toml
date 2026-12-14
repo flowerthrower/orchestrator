@@ -53,13 +53,13 @@ docstring-code-format = true
   "docstring-missing-exception",
   "implicit-namespace-package",
   "import-outside-top-level",
-  "T20"
+  "T20",
 ]  # Native checks load their runtime inside entry functions.
 "deploy/**" = [ "implicit-namespace-package" ]
 "docs/**" = [
   "builtin-variable-shadowing",
   "implicit-namespace-package",
-  "T20"
+  "T20",
 ]  # Sphinx configuration names are prescribed.
 "demos/**" = [ "implicit-namespace-package" ]
 "noxfile.py" = [ "T20" ]

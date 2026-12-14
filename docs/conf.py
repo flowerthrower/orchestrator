@@ -42,5 +42,5 @@ html_theme_options = {
 html_show_sourcelink = True
 nitpicky = True
 
-html_baseurl = "https://mqsc-orchestrator.readthedocs.io/en/latest/"
+html_baseurl = "https://mqsc-orchestrator.readthedocs.io/latest/"
 ogp_site_url = html_baseurl

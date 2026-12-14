@@ -1,5 +1,5 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/munich-quantum-software/orchestrator/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/munich-quantum-software/orchestrator/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/readthedocs/mqsc-orchestrator?logo=readthedocs&style=flat-square)](https://mqsc-orchestrator.readthedocs.io/en/latest/)
+[![Documentation](https://img.shields.io/readthedocs/mqsc-orchestrator?logo=readthedocs&style=flat-square)](https://mqsc-orchestrator.readthedocs.io/latest/)
 ![Platform](https://img.shields.io/badge/deployment-Linux-blue?style=flat-square)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue?style=flat-square)](LICENSE)
 
@@ -31,7 +31,7 @@ and results visible at every step. This is an integration of the MQSC stack,
 with deployment, accounting, and reproducible checks in one place.
 
 <p align="center">
-  <a href="https://mqsc-orchestrator.readthedocs.io/en/latest/">
+  <a href="https://mqsc-orchestrator.readthedocs.io/latest/">
   <img width=30% src="https://img.shields.io/badge/documentation-blue?style=for-the-badge&logo=read%20the%20docs" alt="Documentation" />
   </a>
 </p>
@@ -41,7 +41,7 @@ with deployment, accounting, and reproducible checks in one place.
 Use a Linux Docker engine with cgroup v2, rootful privileged containers, and
 Docker Compose. On Apple Silicon, use Docker Desktop’s native Linux ARM64 VM
 following the
-[macOS setup](https://mqsc-orchestrator.readthedocs.io/en/latest/deployment.html#apple-silicon-development-and-demonstrations).
+[macOS setup](https://mqsc-orchestrator.readthedocs.io/latest/deployment.html#apple-silicon-development-and-demonstrations).
 Allocate at least 8 CPUs and 24 GiB RAM for the compiler build and scientific
 environment. The containers share host resources; they are not a multi-tenant
 security boundary.
@@ -71,20 +71,19 @@ removes only its own test cluster.
 
 ## Documentation
 
-Explore the
-[documentation](https://mqsc-orchestrator.readthedocs.io/en/latest/), starting
-with
-[deployment](https://mqsc-orchestrator.readthedocs.io/en/latest/deployment.html),
-[architecture](https://mqsc-orchestrator.readthedocs.io/en/latest/architecture.html),
-[QC-AFQMC](https://mqsc-orchestrator.readthedocs.io/en/latest/afqmc.html),
-[providers](https://mqsc-orchestrator.readthedocs.io/en/latest/providers.html),
+Explore the [documentation](https://mqsc-orchestrator.readthedocs.io/latest/),
+starting with
+[deployment](https://mqsc-orchestrator.readthedocs.io/latest/deployment.html),
+[architecture](https://mqsc-orchestrator.readthedocs.io/latest/architecture.html),
+[QC-AFQMC](https://mqsc-orchestrator.readthedocs.io/latest/afqmc.html),
+[providers](https://mqsc-orchestrator.readthedocs.io/latest/providers.html),
 and
-[validation](https://mqsc-orchestrator.readthedocs.io/en/latest/validation.html).
+[validation](https://mqsc-orchestrator.readthedocs.io/latest/validation.html).
 
 ## Contributing
 
 The
-[development guide](https://mqsc-orchestrator.readthedocs.io/en/latest/development.html)
+[development guide](https://mqsc-orchestrator.readthedocs.io/latest/development.html)
 covers uv, pre-commit, tests, and documentation. [CHANGELOG.md](CHANGELOG.md)
 records changes and human contributors.
 

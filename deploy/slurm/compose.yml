@@ -54,7 +54,7 @@ x-qan: &qan
 
 services:
   database:
-    image: mariadb:13.0
+    image: mariadb:13.1
     environment:
       MARIADB_AUTO_UPGRADE: "1"
       MARIADB_DATABASE: slurm_acct_db
