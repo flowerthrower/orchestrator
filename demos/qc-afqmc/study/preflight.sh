@@ -91,12 +91,9 @@ resource() {
 environment() {
     (
         study_runtime mpi > /dev/null || exit 1
-        # The library mpi4py loads, read without starting MPI on the login node.
-        mpi=$(python -c 'import mpi4py; mpi4py.rc.initialize = False; from mpi4py import MPI
-print(MPI.Get_library_version().splitlines()[0].strip())' 2>&1) || { echo "mpi4py cannot load the MPI library: ${mpi##*$'\n'}"; exit 1; }
-        mpi="$mpi, ranks started by ${STUDY_MPI_LAUNCH:-mpirun}"
         study_runtime > /dev/null || exit 1
-        echo "modules load, $(python -VV 2>&1 | head -n 1), $mpi"
+        # The MPI library may load on compute nodes only; the test job with MPI reports it.
+        echo "modules load, $(python -VV 2>&1 | head -n 1); MPI ranks started by ${STUDY_MPI_LAUNCH:-mpirun}"
     )
 }
 
@@ -193,11 +190,14 @@ job() {
         sleep 10
     done
     for _ in 1 2 3 4 5 6; do if grep -q '^batch_exit' "$events" 2> /dev/null; then break; fi; sleep 5; done
-    lines=$(grep -h '^preflight-job\|^imports:\|^cores:\|^device \|^mpi:\|^network:' "$log" 2> /dev/null | tr '\n' ';')
+    # -a: a stray NUL byte from a launcher makes grep treat the log as binary and print nothing.
+    lines=$(grep -ah '^preflight-job\|^imports:\|^cores:\|^device \|^mpi:\|^network:' "$log" 2> /dev/null | tr -d '\0' | tr '\n' ';')
     cat "$log" >> "$detail" 2> /dev/null
     if ! grep -q '^batch_exit' "$events" 2> /dev/null; then echo "job $id left no exit mark; see $log. $lines"; return 1; fi
     if [[ $(awk -F '\t' '$1 == "batch_exit" {print $4}' "$events") != 0 ]]; then echo "job $id failed; see $log. $lines"; return 1; fi
-    if grep -q '^preflight-job WARN' "$log"; then echo "job $id: $lines"; return 2; fi
+    # A job that exits cleanly but reports no passed step has shown nothing.
+    if ! grep -aq '^preflight-job PASS' "$log"; then echo "job $id ended without reporting a passed step; see $log. $lines"; return 1; fi
+    if grep -aq '^preflight-job WARN' "$log"; then echo "job $id: $lines"; return 2; fi
     echo "job $id: $lines"
 }
 
