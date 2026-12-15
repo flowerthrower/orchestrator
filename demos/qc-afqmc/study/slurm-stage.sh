@@ -176,3 +176,19 @@ study_mpi_launch() {
         mpi_launch=(mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS")
     fi
 }
+
+# Count the partition's nodes that can host propagation ranks: responsive, of the site's node
+# shape, and not in STUDY_EXCLUDE_NODES. Every job also gets that list as --exclude, so a
+# node with a broken network stays out of the layout and out of the jobs.
+study_usable_nodes() {
+    local skip=' ' hosts
+    if [[ -n ${STUDY_EXCLUDE_NODES:-} ]]; then
+        hosts=$(scontrol show hostnames "$STUDY_EXCLUDE_NODES") || return 1
+        skip=" $(tr '\n' ' ' <<< "$hosts")"
+    fi
+    sinfo --noheader --exact -N -p "$STUDY_PARTITION" -o '%N %T %X %Y %m' |
+        awk -v cores="$STUDY_NODE_CORES" -v memory="$((STUDY_NODE_MEMORY_GB * 1024))" -v skip="$skip" '
+            index(skip, " " $1 " ") == 0 && $2 ~ /^(idle|allocated|mixed|completing|planned)[+-]?$/ &&
+            $3 * $4 == cores && $5 >= memory {n++}
+            END {print n + 0}'
+}

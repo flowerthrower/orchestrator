@@ -62,17 +62,16 @@ site() {
         [[ -d $STUDY_MODULE_PATH ]] || { echo "STUDY_MODULE_PATH is not a directory: $STUDY_MODULE_PATH"; return 1; }
     fi
     if ((${#missing[@]})); then echo "site.env leaves unset: ${missing[*]}"; return 1; fi
-    echo "partition $STUDY_PARTITION, ${STUDY_NODE_CORES}-core nodes with $STUDY_NODE_MEMORY_GB GiB"
+    echo "partition $STUDY_PARTITION, ${STUDY_NODE_CORES}-core nodes with $STUDY_NODE_MEMORY_GB GiB${STUDY_EXCLUDE_NODES:+, never on $STUDY_EXCLUDE_NODES}"
 }
 
 partition() {
     local rows usable limit
     rows=$(sinfo --noheader --exact -N -p "$STUDY_PARTITION" -o '%T %X %Y %m %l') || return 1
     [[ -n $rows ]] || { echo "sinfo lists no nodes in partition $STUDY_PARTITION"; return 1; }
-    usable=$(awk -v cores="$STUDY_NODE_CORES" -v memory="$((STUDY_NODE_MEMORY_GB * 1024))" \
-        '$1 ~ /^(idle|allocated|mixed|completing|planned)[+-]?$/ && $2*$3 == cores && $4 >= memory {n++} END {print n+0}' <<< "$rows")
+    usable=$(study_usable_nodes) || { echo "scontrol does not read STUDY_EXCLUDE_NODES=$STUDY_EXCLUDE_NODES as a host list"; return 1; }
     limit=$(awk 'NR == 1 {print $5}' <<< "$rows")
-    if ((usable == 0)); then echo "no responsive ${STUDY_NODE_CORES}-core node with $STUDY_NODE_MEMORY_GB GiB; sinfo shows: $(sort -u <<< "$rows" | head -n 3 | tr '\n' ';')"; return 1; fi
+    if ((usable == 0)); then echo "no responsive ${STUDY_NODE_CORES}-core node with $STUDY_NODE_MEMORY_GB GiB outside STUDY_EXCLUDE_NODES; sinfo shows: $(sort -u <<< "$rows" | head -n 3 | tr '\n' ';')"; return 1; fi
     echo "$usable responsive node(s) of the expected shape, partition time limit ${limit:-unknown}"
 }
 
@@ -80,6 +79,12 @@ resource() {
     local rows name=${STUDY_EQE_GRES%:*}
     rows=$(sinfo --noheader -N -p "$STUDY_PARTITION" -o '%N %T %G' | sort -u | grep -F "$name") || {
         echo "no node of $STUDY_PARTITION offers $name; sinfo -o '%N %G' shows what it calls the QPU"; return 1; }
+    if [[ -n ${STUDY_EXCLUDE_NODES:-} ]]; then
+        local skip
+        skip=$(scontrol show hostnames "$STUDY_EXCLUDE_NODES" | tr '\n' ' ')
+        rows=$(awk -v skip=" $skip" 'index(skip, " " $1 " ") == 0' <<< "$rows")
+        [[ -n $rows ]] || { echo "STUDY_EXCLUDE_NODES=$STUDY_EXCLUDE_NODES excludes every node that offers $name"; return 1; }
+    fi
     echo "$STUDY_EQE_GRES on: $(tr '\n' ';' <<< "$rows")"
 }
 
@@ -151,7 +156,7 @@ aws_credentials() {
 admits() {
     local what=$1
     shift
-    sbatch --test-only --partition="$STUDY_PARTITION" "$@" 2>&1 | tail -n 1 | sed "s/^/$what: /"
+    sbatch --test-only --partition="$STUDY_PARTITION" ${STUDY_EXCLUDE_NODES:+--exclude="$STUDY_EXCLUDE_NODES"} "$@" 2>&1 | tail -n 1 | sed "s/^/$what: /"
     return "${PIPESTATUS[0]}"
 }
 
@@ -164,7 +169,7 @@ layout() {
 # Submit a test job, wait for it, and print what its steps reported.
 job() {
     local id deadline log events lines rows
-    id=$(sbatch --parsable --export=ALL --partition="$STUDY_PARTITION" "$@") || { echo 'sbatch refused the test job (details in the log)'; return 1; }
+    id=$(sbatch --parsable --export=ALL --partition="$STUDY_PARTITION" ${STUDY_EXCLUDE_NODES:+--exclude="$STUDY_EXCLUDE_NODES"} "$@") || { echo 'sbatch refused the test job (details in the log)'; return 1; }
     id=${id%%;*}
     echo "queued as job $id" >&2
     deadline=$(( $(date +%s) + ${STUDY_PREFLIGHT_WAIT_SECONDS:-1800} ))

@@ -32,7 +32,8 @@ def plan(tmp, protocol, tools=None, **settings):
     path = os.environ["PATH"] if tools is None else str(tools) + os.pathsep + os.environ["PATH"]
     env = {**os.environ, "STUDY_ROOT": str(root), "PATH": path, "STUDY_REHEARSAL": "0", **settings}
     text = subprocess.check_output(["bash", str(STUDY / "study.sh"), "plan", "runs/new", protocol], env=env, text=True)
-    text = text.replace("\\,", ",")  # bash quotes the comma of a dependency list
+    # bash quotes the comma of a dependency list and the brackets of a host list
+    text = text.replace("\\,", ",").replace("\\[", "[").replace("\\]", "]")
     assert not (root / "runs").exists()
     return dict(line.split(": ", 1) for line in text.splitlines() if ": sbatch " in line), text
 
@@ -41,9 +42,12 @@ def quota_tools(tmp, ranks):
     """A partition of six 72-core nodes on which the account may use at most `ranks` cores."""
     tools = Path(tmp) / f"tools-{ranks}"
     tools.mkdir()
-    (tools / "sinfo").write_text("#!/bin/sh\nprintf '%s\\n' 'idle 2 36 200000' 'idle 2 36 200000' "
-                                 "'allocated 2 36 200000' 'allocated 2 36 200000' 'mixed 2 36 200000' "
-                                 "'mixed 2 36 200000' 'drained 2 36 200000' 'idle 2 24 200000'\n")
+    (tools / "sinfo").write_text("#!/bin/sh\nprintf '%s\\n' 'n1 idle 2 36 200000' 'n2 idle 2 36 200000' "
+                                 "'n3 allocated 2 36 200000' 'n4 allocated 2 36 200000' 'n5 mixed 2 36 200000' "
+                                 "'n6 mixed 2 36 200000' 'n7 drained 2 36 200000' 'n8 idle 2 24 200000'\n")
+    # Expands the host lists the tests use: "n1" and "n[1-2]".
+    (tools / "scontrol").write_text('#!/bin/sh\n[ "$1 $2" = "show hostnames" ] || exit 99\n'
+                                    'case "$3" in "n[1-2]") printf "n1\\nn2\\n";; *) printf "%s\\n" "$3";; esac\n')
     (tools / "sbatch").write_text(
         '#!/bin/sh\n[ "$1" = --test-only ] || exit 99\n'
         f'for arg do case "$arg" in --ntasks=*) [ "${{arg#*=}}" -le {ranks} ]; exit $?;; esac; done\nexit 1\n')
@@ -137,6 +141,19 @@ class StudyDriverTests(unittest.TestCase):
             # three waves on 400 ranks need six nodes, and no more ranks than that are requested.
             jobs, _ = plan(tmp, "h3plus-full", quota_tools(tmp, 10000))
             self.assertIn("--nodes=6 --ntasks=400 --ntasks-per-node=72 --mem=160G --time=1680", jobs["eqe-propagate"])
+
+    def test_excluded_nodes_leave_the_layout_and_every_job(self):
+        with TemporaryDirectory() as tmp:
+            tools = quota_tools(tmp, 10000)
+            # Six usable nodes allow three waves on 400 ranks. Without n1 and n2 four nodes (288 cores)
+            # remain: five waves, for which 240 ranks suffice.
+            jobs, _ = plan(tmp, "h3plus-full", tools, STUDY_EXCLUDE_NODES="n[1-2]")
+            self.assertIn("--nodes=4 --ntasks=240 --ntasks-per-node=72 --mem=160G --time=2760", jobs["eqe-propagate"])
+            for stage, line in jobs.items():
+                with self.subTest(stage=stage):
+                    self.assertIn("--partition=test --exclude=n[1-2] ", line)
+            jobs, _ = plan(tmp, "h3plus-smoke")
+            self.assertTrue(all("--exclude" not in line for line in jobs.values()))
 
     def test_rehearsal_and_recovery_drill(self):
         with TemporaryDirectory() as tmp:

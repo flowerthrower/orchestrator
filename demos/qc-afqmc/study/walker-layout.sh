@@ -11,10 +11,9 @@ cores=${STUDY_NODE_CORES:?} memory=${STUDY_NODE_MEMORY_GB:?}
 # 600 steps. Allow STUDY_WAVE_MINUTES per wave and one hour for setup.
 wave=${STUDY_WAVE_MINUTES:-540}
 limit=${STUDY_MAX_WALLTIME_MINUTES:?}
-inventory=$(sinfo --noheader --exact -N -p "$STUDY_PARTITION" -o '%T %X %Y %m')
-nodes=$(awk -v cores="$cores" -v memory="$((memory * 1024))" \
-    '$1 ~ /^(idle|allocated|mixed|completing|planned)[+-]?$/ && $2*$3 == cores && $4 >= memory {n++} END {print n+0}' <<< "$inventory")
-((nodes > 0)) || { echo "No responsive $cores-core $STUDY_PARTITION nodes with $memory GiB configured." >&2; exit 1; }
+source "$code/slurm-stage.sh"
+nodes=$(study_usable_nodes)
+((nodes > 0)) || { echo "No responsive $cores-core $STUDY_PARTITION nodes with $memory GiB outside STUDY_EXCLUDE_NODES." >&2; exit 1; }
 waves_for() { echo $(( (walkers + $1 - 1) / $1 )); }
 minutes_for() { echo $(( 60 + wave * $(waves_for "$1") )); }
 flags_for() {
@@ -23,7 +22,7 @@ flags_for() {
 probe() {
     local args
     read -ra args <<< "$(flags_for "$1")"
-    sbatch --test-only --partition="$STUDY_PARTITION" "${args[@]}" "$code/propagate.sbatch" "$study" "$study/runs" >&2
+    sbatch --test-only --partition="$STUDY_PARTITION" ${STUDY_EXCLUDE_NODES:+--exclude="$STUDY_EXCLUDE_NODES"} "${args[@]}" "$code/propagate.sbatch" "$study" "$study/runs" >&2
 }
 # Fewer ranks than this would exceed the site's wall limit.
 floor=$(( (walkers + (limit - 60) / wave - 1) / ((limit - 60) / wave) ))

@@ -129,6 +129,8 @@ submitted=()
 submit() {
     local stage=$1 reply
     shift
+    # Nodes the site keeps out (site.env), as for every other job of the study.
+    set -- ${STUDY_EXCLUDE_NODES:+--exclude="$STUDY_EXCLUDE_NODES"} "$@"
     if [[ $mode == plan ]]; then
         printf '%s: sbatch --parsable --export=ALL --partition=%s' "$stage" "$STUDY_PARTITION" >&3
         printf ' %q' "$@" >&3
