@@ -43,11 +43,19 @@ if [[ ${1:-} == --trace-control ]]; then
         set -- --shots "$shots"
     fi
     mkdir "$out"
-    for mode in "${modes[@]}"; do
-        flag=--timing-baseline
-        if [[ $mode == traced ]]; then flag=--native-trace; fi
-        study_stage_command --label "$mode" "${runner[@]}" --backend "$backend" --limit 1 --batch-size 1 \
-            --output "$out/$mode" "$flag" "$@"
+    # One pair of jobs cannot tell the cost of tracing from the scatter between two jobs.
+    # Repeat the pair, and swap which mode goes first so that drift does not favour one.
+    for ((repeat = 1; repeat <= ${STUDY_CONTROL_REPEATS:-10}; repeat++)); do
+        dir=$(printf '%s/%02d' "$out" "$repeat")
+        mkdir "$dir"
+        order=("${modes[@]}")
+        if ((repeat % 2 == 0)); then order=("${modes[1]}" "${modes[0]}"); fi
+        for mode in "${order[@]}"; do
+            flag=--timing-baseline
+            if [[ $mode == traced ]]; then flag=--native-trace; fi
+            study_stage_command --label "$mode" "${runner[@]}" --backend "$backend" --limit 1 --batch-size 1 \
+                --wait-seconds "${STUDY_CONTROL_WAIT_SECONDS:-10800}" --output "$dir/$mode" "$flag" "$@"
+        done
     done
     exit 0
 fi

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+from statistics import median
 import subprocess
 import sys
 from time import perf_counter_ns
@@ -120,27 +121,56 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Contains eqe/ and emerald/, each with traced/ and baseline/")
     root = parser.parse_args().directory
-    result = {"observations_per_mode_per_device": 1,
-              "interpretation": "Traced minus baseline includes provider queue, transport and execution variability."}
+    result = {"interpretation": "Each repetition is one traced and one baseline job on the same circuit; which runs first "
+                                "alternates. A single difference includes provider queue, transport and execution "
+                                "variability, so read the median and the range over the repetitions."}
     prep = root / "preparation.json"
     if prep.is_file():
         result["preparation"] = json.loads(prep.read_text())
         if "error" in result["preparation"]:
             raise ValueError(f"{prep}: {result['preparation']['error']}")
+    shown = {}
     for arm, device in (("eqe", "iqm.default"), ("emerald", "amazon.braket.iqm.emerald")):
         pair = root / arm
-        workload, traced = observation(pair / "traced", device, True)
-        other, baseline = observation(pair / "baseline", device, False)
-        if workload != other or traced["job_id"] == baseline["job_id"]:
-            raise ValueError(f"{arm}: controls must use independent jobs with matching input, host and configuration")
-        result[arm] = {"workload": workload, "traced": traced, "baseline": baseline,
-                       "traced_minus_baseline_ms": {k: v - baseline["metrics"][k] for k, v in traced["metrics"].items()}}
+        # Numbered repetitions; a control from before repetitions holds one pair directly.
+        repeats = sorted(path for path in pair.iterdir() if path.is_dir() and path.name.isdecimal()) or [pair]
+        workload, rows, incomplete = None, [], []
+        for repeat in repeats:
+            if not all((repeat / mode / "measurements.json").is_file() for mode in ("traced", "baseline")):
+                incomplete.append(repeat.name)
+                continue
+            current, traced = observation(repeat / "traced", device, True)
+            other, baseline = observation(repeat / "baseline", device, False)
+            if current != other or (workload is not None and current != workload):
+                raise ValueError(f"{arm}: controls must use matching input, host and configuration")
+            workload = current
+            shown.setdefault(arm, repeat)
+            rows.append({"repetition": repeat.name, "traced": traced, "baseline": baseline,
+                         "first": "traced" if traced["start_unix_ns"] < baseline["start_unix_ns"] else "baseline",
+                         "traced_minus_baseline_ms": {k: v - baseline["metrics"][k] for k, v in traced["metrics"].items()}})
+        if not rows:
+            raise ValueError(f"{arm}: no repetition finished both its traced and its baseline job")
+        jobs = [row[mode]["job_id"] for row in rows for mode in ("traced", "baseline")]
+        if len(set(jobs)) != len(jobs):
+            raise ValueError(f"{arm}: every control job must be a provider job of its own")
+
+        def spread(values):
+            return {"median": median(values), "min": min(values), "max": max(values)}
+
+        result[arm] = {
+            "workload": workload, "observations_per_mode": len(rows), "incomplete_repetitions": incomplete,
+            "repetitions": rows,
+            "summary_ms": {metric: {"traced": spread([row["traced"]["metrics"][metric] for row in rows]),
+                                    "baseline": spread([row["baseline"]["metrics"][metric] for row in rows]),
+                                    "traced_minus_baseline": spread([row["traced_minus_baseline_ms"][metric] for row in rows])}
+                           for metric in rows[0]["traced"]["metrics"]}}
     if any(result["eqe"]["workload"][k] != result["emerald"]["workload"][k] for k in ("manifest_sha256", "shots")):
         raise ValueError("Both devices must use circuit zero of the same corpus at the same shot count")
     for arm in ("eqe", "emerald"):
         pair = root / arm
-        subprocess.run([sys.executable, Path(__file__).with_name("plot_timings.py"), pair / "traced",
-                        "--compare-with", pair / "baseline", "-o", pair / "event-browser.html"], check=True)
+        # The browser shows one pair side by side: the first repetition that finished.
+        subprocess.run([sys.executable, Path(__file__).with_name("plot_timings.py"), shown[arm] / "traced",
+                        "--compare-with", shown[arm] / "baseline", "-o", pair / "event-browser.html"], check=True)
     dest = root / "trace-control.json"
     dest.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(dest.resolve())

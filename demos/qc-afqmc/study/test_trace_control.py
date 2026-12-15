@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sys
 import unittest
+from unittest import mock
 from unittest.mock import patch
 from subprocess import CompletedProcess
 
@@ -94,6 +96,64 @@ class TraceControlTests(unittest.TestCase):
             batch, = report["batches"]
             self.assertEqual((batch["first_in_memory_ms"], batch["in_memory_ms"], batch["archive_ms"]), (9, 10, 3))
             self.assertEqual(report["stages"]["Interval · Submission to first histogram in memory"], [1, 9, 9])
+
+    def test_control_summarises_repetitions_in_alternating_order(self):
+        import trace_control
+
+        def job(path, device, traced, number, start, submit_ms):
+            path.mkdir(parents=True)
+            rows = []
+            def mark(event, ms, **kwargs):
+                rows.append(dict(event=event, stage="measure", unix_ns=(start + ms) * 10**6,
+                                 monotonic_ns=(start + ms) * 10**6, **kwargs))
+
+            mark("stage_start", 0, hostname="wolpy", slurm_job_id="11")
+            mark("device_open_start", 1, execution_device=device)
+            mark("device_open_end", 2)
+            mark("measurement_start", 3, execution_device=device, shadows=1, batch_size=1, shots=1,
+                 timing_baseline=not traced, native_trace=traced, provider_revision="test", poll_interval_seconds=1,
+                 polling_policy="foreground-fixed-delay", manifest_sha256="test")
+            mark("submission_start", 4, first_program=0, programs=1)
+            begin = (start + 9) * 10**6
+            mark("submission_return", 12, first_program=0, submit_start_ns=begin, submit_end_ns=begin + submit_ms * 10**6)
+            mark("submission_accepted", 14, first_program=0, job_id=f"job-{number}", id_return_ns=begin + 4 * 10**6)
+            mark("collection_start", 15, first_program=0, job_id=f"job-{number}")
+            mark("terminal_observed", 16, first_program=0, poll_count=1)
+            mark("batch_counts_received", 20, first_program=0, retrieval_start_ns=begin + 8 * 10**6,
+                 retrieval_end_ns=begin + 10 * 10**6, submit_to_counts_process_cpu_ns=1_000_000)
+            mark("program_collected", 21, job_id=f"job-{number}", program=0)
+            mark("collection_end", 22, first_program=0)
+            mark("measurement_end", 23)
+            (path / "measure.jsonl").write_text("\n".join(map(json.dumps, rows)))
+            (path / "accepted-jobs.jsonl").write_text(json.dumps(dict(
+                device=device, manifest_sha256="test", job_id=f"job-{number}",
+                circuits=[dict(corpus_index=0, payload_sha256="payload")])))
+            (path / "measurements.json").write_text('{"output":[{"100000":1}]}')
+            if traced:
+                for name in ["native.jsonl"] + (["aws-sdk.jsonl"] if device.startswith("amazon.") else []):
+                    (path / name).write_text('{"event": "session_init", "start_ns": 1}\n')
+
+        with TemporaryDirectory() as tmp:
+            root, number = Path(tmp), 0
+            for arm, device in (("eqe", "iqm.default"), ("emerald", "amazon.braket.iqm.emerald")):
+                # Tracing costs 2, 4 and 9 ms in the submit call; which mode starts first alternates.
+                for repeat, extra in enumerate((2, 4, 9), start=1):
+                    traced_first = repeat % 2 == 1
+                    for traced in (True, False):
+                        number += 1
+                        job(root / arm / f"{repeat:02d}" / ("traced" if traced else "baseline"), device, traced, number,
+                            start=1000 * repeat + (0 if traced == traced_first else 100), submit_ms=2 + (extra if traced else 0))
+                (root / arm / "04" / "traced").mkdir(parents=True)  # a repetition that the time limit cut off
+            with mock.patch.object(sys, "argv", ["trace_control.py", str(root)]), \
+                    mock.patch.object(trace_control.subprocess, "run"):
+                trace_control.main()
+            result = json.loads((root / "trace-control.json").read_text())
+            for arm in ("eqe", "emerald"):
+                self.assertEqual((result[arm]["observations_per_mode"], result[arm]["incomplete_repetitions"]), (3, ["04"]))
+                self.assertEqual([row["first"] for row in result[arm]["repetitions"]], ["traced", "baseline", "traced"])
+                self.assertEqual(result[arm]["summary_ms"]["submit_call_ms"]["traced_minus_baseline"],
+                                 {"median": 4, "min": 2, "max": 9})
+                self.assertEqual(result[arm]["summary_ms"]["submit_call_ms"]["baseline"], {"median": 2, "min": 2, "max": 2})
 
 
 if __name__ == "__main__":

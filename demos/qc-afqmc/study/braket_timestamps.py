@@ -60,9 +60,9 @@ def match(rows, tasks):
 
 
 def arms(run):
-    """Emerald arm directories below a run: runs/NAME or runs/NAME/PROTOCOL."""
+    """Directories below a run that hold Emerald receipts: an arm, or each job of the tracing control."""
     return sorted(path.parent for path in run.glob("**/accepted-jobs.jsonl")
-                  if path.parent.name == "emerald")
+                  if "emerald" in path.parent.relative_to(run).parts or run.name == "emerald")
 
 
 def scan(table):

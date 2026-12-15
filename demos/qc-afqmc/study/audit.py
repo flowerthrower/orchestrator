@@ -1,4 +1,4 @@
-"""Audit a finished study run: provider jobs, payloads, results and, for a smoke run, timing coverage."""
+"""Audit a finished study run: provider jobs, payloads, results and timing coverage."""
 
 import argparse
 from hashlib import sha256
@@ -83,8 +83,11 @@ def recovery_checks(facts, rehearsal):
     return [name for name, passed in checks.items() if not passed], sorted(checks)
 
 
-def smoke_coverage(pair, arm, facts, layout, rehearsal):
-    """Name every timing source that a full run relies on and that this smoke run did not produce."""
+def timing_coverage(pair, arm, facts, layout, rehearsal, wire):
+    """Name every timing source the evaluation relies on and that this run did not produce.
+
+    A smoke run also captures the programs as sent and compares them with the corpus (wire).
+    """
     backend, run, pipeline, ids, total = (facts[key] for key in ("backend", "run", "pipeline", "ids", "total"))
     summary, result = facts["summary"], facts["result"]
     corpus = pair / "corpus"
@@ -137,8 +140,10 @@ def smoke_coverage(pair, arm, facts, layout, rehearsal):
             compile_calls.count(name) == total for name in ("worker_round_trip", "compile_program()", "serialize_program()"))
         if len(json.loads((corpus / "manifest.json").read_text())["devices"]) == 2:
             checks["pinned parallel compilation"] = "compiler_placement" in compile_calls
-        wire = verify(corpus, run, backend)
-        checks["wire verification"] = wire["verified_circuits"] == total and wire["job_ids"] == ids
+        if wire:
+            sent_programs = verify(corpus, run, backend)
+            checks["wire verification"] = sent_programs["verified_circuits"] == total and sent_programs["job_ids"] == ids
+            write_json(run / "wire-verification.json", sent_programs)
         for directory in (compiler, run):
             native = list(read_records(directory / "native.jsonl"))
             http_file = "native.jsonl" if backend == "eqe" else "aws-sdk.jsonl"
@@ -153,7 +158,6 @@ def smoke_coverage(pair, arm, facts, layout, rehearsal):
             {row["remote_id"] for row in native if row["event"] == "accepted"} == set(ids))
         checks["provider timestamps of every job"] = (
             {row["remote_id"] for row in native if row["event"] == "provider_timing"} >= set(ids))
-        write_json(run / "wire-verification.json", wire)
     return [name for name, passed in checks.items() if not passed], sorted(checks)
 
 
@@ -191,15 +195,26 @@ def main():
                 if missing:
                     raise ValueError(f"the recovery drill failed: {'; '.join(missing)}")
                 print(f"{arm}: recovery verified: {'; '.join(checked)}")
-            elif smoke and (entry["resumed_attempts"] or any(job["superseded"] for job in facts["pipeline"]["jobs"])):
-                entry["smoke_checks"] = "skipped: timing coverage is checked on an uninterrupted smoke run only"
+            elif entry["resumed_attempts"] or any(job["superseded"] for job in facts["pipeline"]["jobs"]):
+                entry["timing_checks"] = "skipped: timing coverage is checked on an uninterrupted run only"
                 print(f"{arm}: results verified. Timing coverage is not checked after a resume or a repeated stage.")
-            elif smoke:
-                missing, checked = smoke_coverage(pair, arm, facts, layout, rehearsal)
-                entry["smoke_checks"] = checked
-                if missing:
+            else:
+                try:
+                    missing, checked = timing_coverage(pair, arm, facts, layout, rehearsal, wire=smoke)
+                except (OSError, KeyError, ValueError) as error:
+                    if smoke:
+                        raise
+                    missing, checked = [f"the coverage check stopped at {type(error).__name__}: {error}"], []
+                entry["timing_checks"] = checked
+                if missing and smoke:
                     raise ValueError(f"missing smoke timing coverage: {', '.join(missing)}")
-                print(f"{arm}: verified {len(checked)} timing sources: {'; '.join(checked)}")
+                if missing:
+                    # A full run keeps its results in the report: this names what the evaluation will lack.
+                    failed = True
+                    entry["missing_timing_sources"] = missing
+                    print(f"{arm}: missing timing coverage: {', '.join(missing)}", file=sys.stderr)
+                else:
+                    print(f"{arm}: verified {len(checked)} timing sources: {'; '.join(checked)}")
             if entry["resumed_attempts"] and not recovery:
                 print(f"{arm}: resumed {entry['resumed_attempts']} time(s); the timeline shows the first attempt, "
                       "later ones are in measure.resume-N.jsonl")
