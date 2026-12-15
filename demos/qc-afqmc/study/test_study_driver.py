@@ -155,6 +155,27 @@ class StudyDriverTests(unittest.TestCase):
             jobs, _ = plan(tmp, "h3plus-smoke")
             self.assertTrue(all("--exclude" not in line for line in jobs.values()))
 
+    def test_aws_task_events_are_matched_by_task_arn_or_uuid(self):
+        from braket_timestamps import arms, match, plain
+        from decimal import Decimal
+
+        first = "arn:aws:braket:eu-north-1:1:quantum-task/aaaa-1111"
+        second = "arn:aws:braket:eu-north-1:1:quantum-task/bbbb-2222"
+        rows = [{"taskArn": first, "status": "QUEUED", "time": Decimal("1797268618739")},
+                {"id": "aaaa-1111", "status": "COMPLETED"},
+                {"event": {"detail": f'{{"quantumTaskArn": "{second}"}}'}, "status": "CREATED"},
+                {"taskArn": "arn:aws:braket:eu-north-1:1:quantum-task/other", "status": "QUEUED"}]
+        found = match([plain(row) for row in rows], [first, second])
+        self.assertEqual([row["status"] for row in found[first]], ["QUEUED", "COMPLETED"])
+        self.assertEqual([row["status"] for row in found[second]], ["CREATED"])
+        self.assertEqual(found[first][0]["time"], 1797268618739)
+        with TemporaryDirectory() as tmp:
+            for arm in ("h3plus-smoke/emerald", "h3plus-smoke/eqe", "h3plus-control/control/emerald"):
+                (Path(tmp) / arm).mkdir(parents=True)
+                (Path(tmp) / arm / "accepted-jobs.jsonl").write_text("")
+            self.assertEqual([str(path.relative_to(tmp)) for path in arms(Path(tmp))],
+                             ["h3plus-control/control/emerald", "h3plus-smoke/emerald"])
+
     def test_rehearsal_and_recovery_drill(self):
         with TemporaryDirectory() as tmp:
             jobs, text = plan(tmp, "h3plus-recovery")

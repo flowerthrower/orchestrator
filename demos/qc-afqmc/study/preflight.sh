@@ -91,7 +91,10 @@ resource() {
 environment() {
     (
         study_runtime mpi > /dev/null || exit 1
-        mpi=$(mpirun --version 2>&1 | head -n 1)
+        # The library mpi4py loads, read without starting MPI on the login node.
+        mpi=$(python -c 'import mpi4py; mpi4py.rc.initialize = False; from mpi4py import MPI
+print(MPI.Get_library_version().splitlines()[0].strip())' 2>&1) || { echo "mpi4py cannot load the MPI library: ${mpi##*$'\n'}"; exit 1; }
+        mpi="$mpi, ranks started by ${STUDY_MPI_LAUNCH:-mpirun}"
         study_runtime > /dev/null || exit 1
         echo "modules load, $(python -VV 2>&1 | head -n 1), $mpi"
     )
@@ -144,6 +147,14 @@ aws_credentials() {
                 inside && /^[[:space:]]*sso_/ { found = 1 }
                 END { exit !found }' "${AWS_CONFIG_FILE:-$HOME/.aws/config}" 2> /dev/null; then
             echo "AWS profile $AWS_PROFILE signs in through IAM Identity Center. The sign-in lasts only the hours your administrator set and must outlive queue plus measurement (check: aws configure export-credentials --profile $AWS_PROFILE --format env-no-export | grep EXPIRATION), or use a profile with access keys"
+            return 2
+        fi
+        # A session token beside the keys marks temporary credentials, e.g. copied from the access portal.
+        if awk -v want="$AWS_PROFILE" '
+                /^[[:space:]]*\[/ { name = $0; sub(/^[[:space:]]*\[[[:space:]]*/, "", name); sub(/[[:space:]]*\].*$/, "", name); inside = (name == want) }
+                inside && /^[[:space:]]*aws_session_token[[:space:]]*=/ { found = 1 }
+                END { exit !found }' "${AWS_SHARED_CREDENTIALS_FILE:-$HOME/.aws/credentials}" 2> /dev/null; then
+            echo "AWS profile $AWS_PROFILE holds temporary keys (aws_session_token). They expire after hours and must outlive queue plus measurement: renew them right before a short run, and use long-term access keys for a full one"
             return 2
         fi
         echo "AWS profile $AWS_PROFILE; its credentials are read on the compute node"; return 0
