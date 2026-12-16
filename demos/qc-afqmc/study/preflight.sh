@@ -201,6 +201,33 @@ job() {
     echo "job $id: $lines"
 }
 
+# Propagation may land on any allowed node, and nodes of one partition can differ. Test every
+# allowed node that is free now in one MPI job, and say which ones stayed untested.
+mpi_nodes() {
+    local rows free busy count need text status=0  # need: nodes of the full propagation layout
+    rows=$(study_nodes) || { echo 'sinfo or scontrol failed'; return 1; }
+    free=$(awk '$2 ~ /^(idle|mixed)/ {print $1}' <<< "$rows" | paste -sd, -)
+    busy=$(awk '$2 !~ /^(idle|mixed)/ {print $1}' <<< "$rows" | paste -sd, -)
+    count=$(awk -F, '{print NF}' <<< "$free")
+    if ((count < 2)); then
+        # Nothing to choose from: let Slurm pick two nodes when they come free.
+        job --nodes=2 --ntasks=4 --ntasks-per-node=2 "$study_code/preflight.sbatch" "$study" mpi
+        return
+    fi
+    text=$(job --nodes="$count" --ntasks=$((2 * count)) --ntasks-per-node=2 --nodelist="$free" --time=00:30:00 \
+        "$study_code/preflight.sbatch" "$study" mpi) || status=$?
+    need=$(awk -F '\t' '$1 == "Slurm admits propagation"' "$report" | grep -o -- '--nodes=[0-9]*' | cut -d= -f2)
+    if [[ $status == 0 && -n $busy ]]; then
+        text+=" Not tested, in use by other jobs: $busy."
+        if [[ -n $need ]] && ((count < need)); then
+            text+=" The full propagation takes $need nodes and only $count are tested: run preflight again when more are free, or add the untested ones to STUDY_EXCLUDE_NODES"
+            status=2
+        fi
+    fi
+    echo "$text"
+    return "$status"
+}
+
 echo "Preflight of $study ($(date -u +%Y-%m-%dT%H:%M:%SZ)); details in $detail"
 check 'tools' tools
 check 'site.env' site
@@ -223,11 +250,9 @@ check 'Slurm admits measurement' admits measure ${gres[@]+"${gres[@]}"} --time="
     "$study_code/measure.sbatch" "$study"
 check 'Slurm admits propagation' layout
 if [[ ${STUDY_PREFLIGHT_JOBS:-1} == 1 ]]; then
-    nodes=${STUDY_SMOKE_NODES:-2}
     STUDY_PREFLIGHT_EMERALD=$emerald check 'test job next to the QPU' job ${gres[@]+"${gres[@]}"} --cpus-per-task=2 \
         "$study_code/preflight.sbatch" "$study" qpu
-    check "test job on $nodes nodes with MPI" job --nodes="$nodes" --ntasks=4 --ntasks-per-node=$((4 / nodes)) \
-        "$study_code/preflight.sbatch" "$study" mpi
+    check 'test job with MPI on every free node' mpi_nodes
 fi
 echo
 if ((failed)); then

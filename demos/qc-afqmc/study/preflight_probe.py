@@ -7,7 +7,9 @@ Nothing here submits a quantum job, and no credential is ever printed.
   cores          the physical cores of this step, which H3+ preparation pins its two compilers to
   device ARM     open eqe or emerald the way preparation does and read its target;
                  for emerald also check its limits against every schedule of the study
-  mpi NODES      one MPI program on every rank: propagation's imports, hosts, collectives, pinning
+  mpi NODES      one MPI program on every rank: propagation's imports, hosts, collectives, pinning,
+                 and data between every two ranks
+  pair NODES     only the data between every two ranks, to find the node that breaks a larger set
 """
 
 import base64
@@ -197,6 +199,33 @@ def device(arm):
     return 0
 
 
+def exchange(comm):
+    """Send a megabyte from every rank to every other rank. True where all of it arrived intact.
+
+    A collective over a tree can pass while two nodes cannot reach each other; this uses every link.
+    """
+    import numpy as np
+
+    rank, size = comm.Get_rank(), comm.Get_size()
+    received = comm.alltoall([np.full(125_000, sender_block, dtype=float)
+                              for sender_block in range(rank * size, (rank + 1) * size)])
+    return all(block.size == 125_000 and block[0] == block[-1] == peer * size + rank
+               for peer, block in enumerate(received))
+
+
+def pair(nodes):
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    hosts = sorted(set(comm.gather(socket.gethostname()) or []))
+    intact = comm.allreduce(int(exchange(comm)))
+    if comm.Get_rank():
+        return 0
+    if intact != comm.Get_size() or len(hosts) != nodes:
+        raise RuntimeError(f"{intact}/{comm.Get_size()} ranks received all data, on {hosts}")
+    return 0
+
+
 def mpi(nodes):
     from mpi4py import MPI
     import numpy as np
@@ -212,6 +241,7 @@ def mpi(nodes):
     cores = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
     rows = comm.gather((rank, socket.gethostname(), cores, time.time_ns()))
     total = comm.allreduce(np.random.default_rng([seed, rank]).integers(1 << 30) % 7 + 1)
+    intact = comm.allreduce(int(exchange(comm)))
     if rank:
         return 0
     hosts = sorted({host for _, host, _, _ in rows})
@@ -222,8 +252,11 @@ def mpi(nodes):
     for _, host, cpus, _ in rows:
         shared = shared or bool(taken.setdefault(host, set()) & set(cpus))
         taken[host] |= set(cpus)
-    print(f"mpi: {size} ranks on {len(hosts)} node(s) {hosts}, {MPI.Get_library_version().splitlines()[0]}, "
+    print(f"mpi: {size} ranks on {len(hosts)} node(s) {hosts}, data between every two ranks intact on "
+          f"{intact}/{size}, {MPI.Get_library_version().splitlines()[0]}, "
           f"clock spread across ranks {(max(clocks) - min(clocks)) / 1e6:.1f} ms")
+    if intact != size:
+        raise RuntimeError("Data between ranks arrived incomplete or changed")
     if total != expected:
         raise RuntimeError("MPI collectives returned a wrong sum")
     if len(hosts) != nodes:
@@ -245,4 +278,6 @@ if __name__ == "__main__":
         sys.exit(device(rest[0]))
     if command == "mpi":
         sys.exit(mpi(int(rest[0])))
+    if command == "pair":
+        sys.exit(pair(int(rest[0])))
     sys.exit(__doc__)

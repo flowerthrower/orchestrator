@@ -11,7 +11,8 @@
 # Test jobs of study.sh preflight. They start the stages' own launch lines with a probe
 # instead of the payload and submit nothing to a quantum device.
 #   qpu: next to EQE1, as preparation and measurement run
-#   mpi: on several nodes, as propagation runs
+#   mpi: on several nodes, as propagation runs. If the nodes fail together, each is tried
+#        with the first one, to name the node to keep out (STUDY_EXCLUDE_NODES).
 
 set -uo pipefail
 study=${1:?Pass the absolute study directory}
@@ -35,8 +36,32 @@ if [[ $kind == mpi ]]; then
     study_runtime mpi || { echo 'preflight-job FAIL modules and environment for MPI'; exit 1; }
     study_stage_snapshot
     study_mpi_launch
-    step mpirun uv run --no-project --active "${mpi_launch[@]}" \
+    # A broken link can hang a launcher instead of failing it.
+    step mpirun timeout "${STUDY_PREFLIGHT_MPI_SECONDS:-300}" uv run --no-project --active "${mpi_launch[@]}" \
         "$VIRTUAL_ENV/bin/python" -u -m mpi4py "$probe" mpi "$SLURM_NNODES"
+    if ((failed && SLURM_NNODES > 2)); then
+        mapfile -t hosts < <(scontrol show hostnames "$SLURM_JOB_NODELIST")
+        bad=() good=()
+        for host in "${hosts[@]:1}"; do
+            if [[ ${STUDY_MPI_LAUNCH:-mpirun} == srun ]]; then
+                two=(srun --mpi=pmix --cpu-bind=cores --nodes=2 --ntasks=4 --ntasks-per-node=2 --nodelist="${hosts[0]},$host")
+            else
+                two=(mpirun --bind-to core -np 4 --host "${hosts[0]}:2,$host:2")
+            fi
+            if timeout 60 "${two[@]}" "$VIRTUAL_ENV/bin/python" -u -m mpi4py "$probe" pair 2 > /dev/null 2>&1; then
+                good+=("$host")
+            else
+                bad+=("$host")
+            fi
+        done
+        if ((${#bad[@]} == 0)); then
+            echo "mpi: every node works with ${hosts[0]}, but not all together; see the launcher's message above"
+        elif ((${#good[@]} == 0)); then
+            echo "mpi: no node works with ${hosts[0]}: keep ${hosts[0]} out (STUDY_EXCLUDE_NODES) and run preflight again"
+        else
+            echo "mpi: fail with ${hosts[0]}: ${bad[*]}. Keep them out (STUDY_EXCLUDE_NODES) and run preflight again"
+        fi
+    fi
     exit "$failed"
 fi
 study_runtime || { echo 'preflight-job FAIL modules and environment'; exit 1; }

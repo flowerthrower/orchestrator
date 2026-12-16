@@ -181,6 +181,13 @@ study_mpi_launch() {
 # shape, and not in STUDY_EXCLUDE_NODES. Every job also gets that list as --exclude, so a
 # node with a broken network stays out of the layout and out of the jobs.
 study_usable_nodes() {
+    local rows
+    rows=$(study_nodes) || return 1
+    awk 'NF {n++} END {print n + 0}' <<< "$rows"
+}
+
+# The same nodes, one "NAME STATE" per line.
+study_nodes() {
     local skip=' ' hosts
     if [[ -n ${STUDY_EXCLUDE_NODES:-} ]]; then
         hosts=$(scontrol show hostnames "$STUDY_EXCLUDE_NODES") || return 1
@@ -189,6 +196,5 @@ study_usable_nodes() {
     sinfo --noheader --exact -N -p "$STUDY_PARTITION" -o '%N %T %X %Y %m' |
         awk -v cores="$STUDY_NODE_CORES" -v memory="$((STUDY_NODE_MEMORY_GB * 1024))" -v skip="$skip" '
             index(skip, " " $1 " ") == 0 && $2 ~ /^(idle|allocated|mixed|completing|planned)[+-]?$/ &&
-            $3 * $4 == cores && $5 >= memory {n++}
-            END {print n + 0}'
+            $3 * $4 == cores && $5 >= memory && !seen[$1]++ {print $1, $2}'
 }
