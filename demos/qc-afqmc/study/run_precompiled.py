@@ -491,7 +491,7 @@ def main():
         capture.event("device_open_start", execution_device=execution_id)
         session_options = {}
         if args.backend == "eqe" and not args.simulate:
-            session_options = dict(base_url=os.environ["IQM_SERVER_URL"], custom2=os.environ["IQM_QUANTUM_COMPUTER"],
+            session_options = dict(base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
                                    token=os.environ.get("IQM_TOKEN"), auth_file=os.environ.get("IQM_TOKENS_FILE"))
         with capture.call("builtin_driver.open_device()"):
             if offline:

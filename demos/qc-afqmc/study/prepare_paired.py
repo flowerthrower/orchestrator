@@ -21,7 +21,7 @@ from time import perf_counter_ns
 from urllib.parse import unquote, urlparse
 
 DEMO = Path(__file__).resolve().parent.parent
-CORE = "157651c61916e4b8f439706c19bb7e56bad34d47"
+CORE = "0cc0d2e42782052a1ad5efbfaa1ef6e07ee93114"
 CORE_VERSION = "4.3.0.dev0"
 CYCLE = ((0, 1), (1, 2), (2, 3), (0, 3))
 EQE_SITES = ("QB48", "QB49", "QB53", "QB52")
@@ -104,7 +104,7 @@ def live_target(label, device_id, fmt, directory, capture):
             os.environ["QDMI_STUDY_AWS_SDK_TRACE"] = str(directory / "aws-sdk.jsonl")
     parameters = {}
     if label == "eqe":
-        parameters = dict(base_url=os.environ["IQM_SERVER_URL"], custom2=os.environ["IQM_QUANTUM_COMPUTER"],
+        parameters = dict(base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
                           token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
     if capture:
         capture.event("device_open_start", execution_device=device_id)

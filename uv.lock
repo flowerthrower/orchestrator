@@ -3,10 +3,10 @@ revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version < '3.15' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version < '3.15' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.15' and sys_platform == 'win32'",
+    "python_full_version < '3.15' and sys_platform == 'emscripten'",
     "python_full_version < '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -845,7 +845,7 @@ wheels = [
 [[package]]
 name = "mqt-core"
 version = "4.3.0.dev0"
-source = { git = "https://github.com/munich-quantum-toolkit/core.git?rev=157651c61916e4b8f439706c19bb7e56bad34d47#157651c61916e4b8f439706c19bb7e56bad34d47" }
+source = { git = "https://github.com/munich-quantum-toolkit/core.git?rev=0cc0d2e42782052a1ad5efbfaa1ef6e07ee93114#0cc0d2e42782052a1ad5efbfaa1ef6e07ee93114" }
 dependencies = [
     { name = "nanobind-backend" },
     { name = "typing-extensions" },
@@ -1360,7 +1360,7 @@ dependencies = [
 requires-dist = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mpi4py", specifier = ">=4.1.2" },
-    { name = "mqt-core", extras = ["pennylane", "qiskit"], git = "https://github.com/munich-quantum-toolkit/core.git?rev=157651c61916e4b8f439706c19bb7e56bad34d47" },
+    { name = "mqt-core", extras = ["pennylane", "qiskit"], git = "https://github.com/munich-quantum-toolkit/core.git?rev=0cc0d2e42782052a1ad5efbfaa1ef6e07ee93114" },
     { name = "numba", specifier = ">=0.68" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "openfermion", specifier = ">=1.8.1" },

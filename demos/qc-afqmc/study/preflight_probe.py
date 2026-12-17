@@ -161,7 +161,7 @@ def device(arm):
     capabilities = None
     if arm == "eqe":
         device_id, fmt = "iqm.default", "IQM_JSON"
-        parameters = dict(base_url=os.environ["IQM_SERVER_URL"], custom2=os.environ["IQM_QUANTUM_COMPUTER"],
+        parameters = dict(base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
                           token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
     else:
         device_id, fmt, parameters = "amazon.braket.iqm.emerald", "QASM3", {}
