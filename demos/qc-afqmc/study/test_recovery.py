@@ -117,6 +117,83 @@ class RecoveryTests(unittest.TestCase):
         np.testing.assert_array_equal(energies, results[1][0])
         np.testing.assert_array_equal(classical_energies, results[1][2])
 
+    def test_stopped_propagation_continues_from_its_checkpoints_with_the_same_numbers(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        import qmc
+
+        class Trial:
+            E_shift = 0.0
+
+            @staticmethod
+            def compute_trial_energy(_prop):
+                return 0j
+
+        class Comm:
+            rank, size = 0, 1
+            bcast = staticmethod(lambda value, root=0: value)
+            gather = staticmethod(lambda value, root=0: [value])
+
+        class Stopped(Exception):
+            pass
+
+        calls = dict(made=0, stop_at=None)
+
+        def step(_dtau, _trial, walker, weight, *_):
+            calls["made"] += 1
+            if calls["made"] == calls["stop_at"]:
+                raise Stopped
+            # One normal draw per step: NumPy keeps a second, unused one that a checkpoint must carry.
+            draw = np.random.normal()
+            return draw + walker[0], walker + draw, weight * (0.9 + 0.1 * np.random.random())
+
+        def run(stop_at=None, **options):
+            calls.update(made=0, stop_at=stop_at)
+            with redirect_stdout(StringIO()) as printed:
+                result = qmc.mpi_afqmc(Comm, (3, 5, 4, 0.005, Trial, Trial, None, np.zeros(1)), walker_seed=7, **options)
+            return result, printed.getvalue()
+
+        original = qmc.cqa_imag_time_propogator, qmc.imag_time_propogator
+        qmc.cqa_imag_time_propogator = step
+        qmc.imag_time_propogator = step
+        timings = os.environ.pop("AFQMC_WALKER_TIMINGS", None)
+        try:
+            with TemporaryDirectory() as tmp:
+                straight, _ = run()
+                self.assertEqual(calls["made"], 3 * 5 + 3 * 4)
+                saved = dict(checkpoints=Path(tmp) / "checkpoints", checkpoint_tag="measurements", checkpoint_seconds=0)
+                # The first call stops in the second shadow walker, the next in the first classical one.
+                self.assertRaises(Stopped, run, 8, **saved)
+                self.assertRaises(Stopped, run, 12, **saved)
+                os.environ["AFQMC_WALKER_TIMINGS"] = str(Path(tmp) / "walkers.json")
+                resumed, printed = run(**saved)
+                # 7 and 11 steps were kept; the last call computes only the rest.
+                self.assertEqual(calls["made"], 27 - 7 - 11)
+                for expected, actual in zip(straight, resumed, strict=True):
+                    np.testing.assert_array_equal(expected, actual)
+                self.assertIn("Rank 0: shadow walker 2 of 3 is finished from its checkpoint", printed)
+                self.assertIn("Rank 0: classical walker 1 of 3 continues at step 4 of 4 from its checkpoint", printed)
+                self.assertIn("Rank 0: classical walker 1 of 3, finished after", printed)
+                samples = json.loads((Path(tmp) / "walkers.json").read_text())[0]["samples"]
+                earlier = {name: [s["earlier_calls"] for s in samples if s["ensemble"] == name]
+                           for name in ("shadow", "classical")}
+                self.assertEqual(earlier, {"shadow": [1, 2, 1], "classical": [1, 0, 0]})
+                self.assertTrue(all(s["earlier_elapsed_ns"] > 0 for s in samples if s["earlier_calls"]))
+                # Finished walkers come back from disk: nothing is computed, nothing differs.
+                again, _ = run(**saved)
+                self.assertEqual(calls["made"], 0)
+                np.testing.assert_array_equal(straight[0], again[0])
+                with self.assertRaisesRegex(ValueError, "belongs to another propagation"):
+                    run(**{**saved, "checkpoint_tag": "other measurements"})
+                with self.assertRaisesRegex(ValueError, "need a walker seed"):
+                    qmc.mpi_afqmc(Comm, (3, 5, 4, 0.005, Trial, Trial, None, np.zeros(1)), checkpoints=Path(tmp) / "x")
+        finally:
+            qmc.cqa_imag_time_propogator, qmc.imag_time_propogator = original
+            os.environ.pop("AFQMC_WALKER_TIMINGS", None)
+            if timings is not None:
+                os.environ["AFQMC_WALKER_TIMINGS"] = timings
+
     def test_interrupted_run_restores_reattaches_and_submits_only_what_is_missing(self):
         with TemporaryDirectory() as tmp:
             root, run = Path(tmp) / "corpus", Path(tmp) / "run"

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -105,7 +106,8 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
     """
     start_unix_ns = time.time_ns()
     start = time.perf_counter_ns()
-    measurements = json.loads((args.output / "measurements.json").read_text(encoding="utf-8"))
+    saved_measurements = (args.output / "measurements.json").read_bytes()
+    measurements = json.loads(saved_measurements)
     molecule, workload = measurements["molecule"], measurements["workload"]
     num_walkers, quantum_steps, classical_steps = (
         workload[key] for key in ("walkers", "quantum_steps", "classical_steps")
@@ -154,6 +156,9 @@ def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
             comm,
             (num_walkers, quantum_steps, classical_steps, DTAU, quantum_trial, classical_trial, prop, psi0),
             walker_seed=measurements["seed"],
+            # A checkpoint continues only the propagation of these very measurements.
+            checkpoints=args.checkpoints,
+            checkpoint_tag=hashlib.sha256(saved_measurements).hexdigest(),
         )
         assert results is not None
         quantum_local, quantum_weights, classical_local, classical_weights = results
@@ -277,6 +282,11 @@ def main() -> None:
         "--workers", type=int, default=1, help="Local AFQMC worker processes (default: 1; ignored with MPI)."
     )
     parser.add_argument("--mpi", action="store_true", help="Distribute propagation over the launched MPI ranks.")
+    parser.add_argument(
+        "--checkpoints",
+        type=Path,
+        help="With --mpi: directory shared by all ranks in which walkers save their state and continue from it.",
+    )
     parser.add_argument("--output", type=Path, default=Path("results"), help="Output directory (default: results).")
     args = parser.parse_args()
     if not math.isfinite(args.bond_length) or args.bond_length <= 0:
@@ -285,6 +295,8 @@ def main() -> None:
         parser.error("--workers must be positive and --seed must be between 1 and 2147483647")
     if args.mpi and args.stage != "propagate":
         parser.error("--mpi requires --stage propagate")
+    if args.checkpoints and not args.mpi:
+        parser.error("--checkpoints requires --mpi")
 
     if args.mpi:
         from mpi4py import MPI  # ruff: ignore[import-outside-top-level] - Only the distributed stage initializes MPI.

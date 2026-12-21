@@ -36,7 +36,8 @@ if [[ $(git -C "$upstream" rev-parse HEAD) != "$revision" ]]; then
 fi
 git -C "$upstream" diff --quiet HEAD -- examples/hybrid_quantum_algorithms/Quantum_Monte_Carlo_Chemistry/afqmc
 
-# A repeated propagation of the same measurements keeps the earlier result.
+# A repeated propagation of the same measurements keeps the earlier result. It continues
+# from the walker checkpoints of an earlier job that a time limit or a node failure stopped.
 attempt="${SLURM_JOB_ID}-${SLURM_RESTART_COUNT:-0}"
 for file in summary.json results.npz walkers.npz energies.png; do
     if [[ -e $output/$file ]]; then mv "$output/$file" "$output/$file.before-$attempt"; fi
@@ -47,7 +48,7 @@ study_mpi_launch
 study_stage_command --label mpirun uv run --no-project --active "${mpi_launch[@]}" \
     "$VIRTUAL_ENV/bin/python" -u -m mpi4py \
     "$study/orchestrator/demos/qc-afqmc/run.py" \
-    --stage propagate --mpi --output "$output"
+    --stage propagate --mpi --output "$output" --checkpoints "$output/checkpoints"
 
 uv run --no-project --active python - "$output" <<'PY'
 import json

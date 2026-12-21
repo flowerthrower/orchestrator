@@ -339,7 +339,17 @@ if [[ $mode == resume ]]; then
     export_settings
     check_inputs
     # The jobs compare the sources with the record of the first submission; find a difference now.
-    study_source_lock | diff -u "$STUDY_SOURCE_LOCK" - >&2 || { echo 'The sources changed since this run was submitted.' >&2; exit 1; }
+    lock=$(study_source_lock) || { echo 'The sources are not at their pinned revisions.' >&2; exit 1; }
+    if ! diff -u "$STUDY_SOURCE_LOCK" - <<< "$lock" >&2; then
+        # A finished measurement stays what it is when only the Orchestrator commit moved, for
+        # example to a fix of propagation: the job checks the AFQMC revision of the measurement.
+        if [[ $need != propagate ]] || ! diff <(tail -n +2 "$STUDY_SOURCE_LOCK") <(tail -n +2 <<< "$lock") > /dev/null; then
+            echo 'The sources changed since this run was submitted.' >&2; exit 1
+        fi
+        export STUDY_SOURCE_LOCK="$pair/$resume_arm/propagation-sources.tsv"
+        printf '%s\n' "$lock" > "$STUDY_SOURCE_LOCK"
+        echo "$resume_arm: propagating with another Orchestrator commit than the measurement used (see above); recorded in $STUDY_SOURCE_LOCK" >&2
+    fi
     walker_layout
     backend=${resume_arm%-single}
     options=()
