@@ -341,14 +341,16 @@ if [[ $mode == resume ]]; then
     # The jobs compare the sources with the record of the first submission; find a difference now.
     lock=$(study_source_lock) || { echo 'The sources are not at their pinned revisions.' >&2; exit 1; }
     if ! diff -u "$STUDY_SOURCE_LOCK" - <<< "$lock" >&2; then
-        # A finished measurement stays what it is when only the Orchestrator commit moved, for
-        # example to a fix of propagation: the job checks the AFQMC revision of the measurement.
-        if [[ $need != propagate ]] || ! diff <(tail -n +2 "$STUDY_SOURCE_LOCK") <(tail -n +2 <<< "$lock") > /dev/null; then
+        # A finished measurement stays what it is when the Orchestrator commit moved, for example
+        # to a fix of propagation, or when site.env changed, for example to keep a slow node out.
+        # The AFQMC code, the providers and the Python packages must be the ones that measured.
+        measured() { awk -F'\t' '$1 != "orchestrator" && $0 !~ /  site\.env$/' "$@"; }
+        if [[ $need != propagate ]] || ! diff <(measured "$STUDY_SOURCE_LOCK") <(measured <<< "$lock") > /dev/null; then
             echo 'The sources changed since this run was submitted.' >&2; exit 1
         fi
         export STUDY_SOURCE_LOCK="$pair/$resume_arm/propagation-sources.tsv"
         printf '%s\n' "$lock" > "$STUDY_SOURCE_LOCK"
-        echo "$resume_arm: propagating with another Orchestrator commit than the measurement used (see above); recorded in $STUDY_SOURCE_LOCK" >&2
+        echo "$resume_arm: propagating with another Orchestrator commit or site.env than the measurement used (see above); recorded in $STUDY_SOURCE_LOCK" >&2
     fi
     walker_layout
     backend=${resume_arm%-single}

@@ -181,6 +181,10 @@ def mpi_afqmc(
                 rng_position=position,
                 rng_has_gauss=has_gauss,
                 rng_cached_gaussian=cached_gaussian,
+                # Read by study/propagation_progress.py only.
+                host=socket.gethostname(),
+                rank=comm.rank,
+                ranks=comm.size,
                 **state,
             )
         scratch.replace(path)
