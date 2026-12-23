@@ -10,7 +10,7 @@ from plot_timings import read_records
 from prepare_paired import validate_prepared, write_json
 from verify_wire import verify
 
-DEVICES = {"eqe": "iqm.default", "sv1": "amazon.braket.sv1", "emerald": "amazon.braket.iqm.emerald"}
+DEVICES = {"eqe": "iqm.default", "emerald": "amazon.braket.iqm.emerald"}
 REHEARSAL_DEVICES = {"eqe": "study.offline.iqm", "emerald": "mqt.ddsim.default"}
 HTTP_EVENTS = {"eqe": {"cpr::Session::Get", "cpr::Session::Post"},
                "emerald": {"Aws::Http::CurlHttpClient::MakeRequest"}}
@@ -55,7 +55,7 @@ def audit_arm(pair, arm, manifest, manifest_hash, plan, shots, propagated=True):
 
 def recovery_checks(facts, rehearsal):
     """Name what the interrupted measurement and its resumption did not do as planned."""
-    run, ids, total = facts["run"], facts["ids"], facts["total"]
+    run, ids = facts["run"], facts["ids"]
     first = list(read_records(run / "measure.jsonl"))
     second = list(read_records(run / "measure.resume-1.jsonl"))
     names = [row["event"] for row in second]
@@ -71,9 +71,8 @@ def recovery_checks(facts, rehearsal):
             reattached == ids[1:] and "submission_start" not in names
             and any(row.get("name") == "device.retrieve_job_by_id()" for row in second)),
         "every histogram arrived once": (
-            (all((run / f"raw-counts-batch-{row['first_program']:04d}.json").is_file()
-                 for row in first + second if row["event"] == "submission_accepted")
-             or all((run / f"raw-counts-{index:04d}.json").is_file() for index in range(total)))
+            all((run / f"raw-counts-batch-{row['first_program']:04d}.json").is_file()
+                for row in first + second if row["event"] == "submission_accepted")
             and facts["result"].get("resumed_attempts") == 1 and "measurement_end" in names),
     }
     if not rehearsal:

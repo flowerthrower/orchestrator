@@ -9,7 +9,7 @@ STUDY_BATCH_LIMIT = 100
 
 
 def read_emerald_limits(path):
-    """Read the capability records from a historical, trace-only corpus."""
+    """Read the capability records of a rehearsal corpus, which has only placeholder limits."""
     limits, capabilities = {}, {}
     with path.open("rb") as stream:
         for line in stream:
@@ -27,7 +27,7 @@ def read_emerald_limits(path):
 def corpus_limits(corpus, manifest):
     directory = corpus / "compile" / "emerald"
     expected = manifest["devices"]["emerald"].get("braket_capabilities_sha256")
-    if expected is None:
+    if expected is None:  # compiled from saved targets, without the device
         return read_emerald_limits(directory / "native.jsonl")
     raw = (directory / "capabilities.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != expected:

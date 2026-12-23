@@ -148,11 +148,8 @@ def frontend_tree(events, native):
         if returned := marks.get("submission_return"):
             returned_at = returned["monotonic_ns"]
             if not exact_calls:
-                exact_start = returned.get("submit_start_ns")
-                submission.children.append(Span("submit_job()", begin if exact_start is None else exact_start,
-                                                returned.get("submit_end_ns", returned_at), call="device.submit_job()",
-                                                detail="Measured at call entry and return" if exact_start is not None
-                                                else "Older trace, measured between submission_start and submission_return"))
+                submission.children.append(Span("submit_job()", returned["submit_start_ns"], returned["submit_end_ns"],
+                                                call="device.submit_job()", detail="Measured at call entry and return"))
             submission.children.append(Span("Wait for ID and save receipt", returned_at, accepted_at))
 
         if collection := marks.get("collection_start"):
@@ -375,84 +372,6 @@ def native_forest(records, device_id):
     return spans
 
 
-# Both historical capture scripts checked mqt-core 4.2.1 before tracing.
-# These getters call a single property in that revision's QDMI.cpp.
-_LEGACY_GETTERS = {
-    "device": {"library_version", "supported_program_formats", "name", "version", "status",
-               "sites", "operations", "qubits_num", "coupling_map", "duration_unit", "duration_scale_factor"},
-    "site": {"index", "name", "t1", "t2"},
-    "operation": {"name", "parameters_num", "qubits_num", "sites", "fidelity"},
-}
-
-
-def annotate_legacy_arguments(call):
-    def label(span, text):
-        if not span.argument_context:
-            span.argument_context = "From source · " + text
-
-    children = sorted((s for s in call.children if s.lane.startswith("C++")), key=lambda s: s.start)
-    if not children:
-        return
-    owner, _, method = call.name.removesuffix("()").partition(".")
-    if method in _LEGACY_GETTERS.get(owner, ()):
-        query = f"session_query_{owner}_property"
-        prop = f"QDMI_{owner.upper()}_PROPERTY_{method.replace('_', '').upper()}"
-    elif call.name == "device.query_custom_property()" and (children[0].call or "").startswith("IQM_QDMI_"):
-        query, prop = "session_query_device_property", "QDMI_DEVICE_PROPERTY_CUSTOM1"
-    elif call.name == "builtin_driver.open_device()":
-        query, prop = "session_query_device_property", "QDMI_DEVICE_PROPERTY_CHILDDEVICES"
-    elif call.name in {"job.id", "job.get_program()"}:
-        query = "job_query_property"
-        prop = "QDMI_DEVICE_JOB_PROPERTY_ID" if call.name == "job.id" else "QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT"
-    else:
-        query, prop = None, None
-    queries = [s for s in children if s.name == query]
-    for i, s in enumerate(queries):
-        access = (" · size query", " · value read")[i] if len(queries) == 2 else ""
-        if call.name == "builtin_driver.open_device()" and len(queries) == 1:
-            access = " · size query"
-        label(s, f"prop = {prop}{access}")
-
-    if call.name == "TargetEnvironment.from_device()":
-        # In these two device revisions, CUSTOM3 and CUSTOM2 are unsupported on
-        # these QPUs. Verify the complete fixed prefix before the first site.
-        prefix = children[:10]
-        if (len(children) > 10 and children[10].name == "session_query_site_property"
-                and all(s.name == "session_query_device_property" for s in prefix)):
-            for s, (prop, mode) in zip(prefix, (
-                ("SUPPORTEDPROGRAMFORMATS", "size query"), ("SUPPORTEDPROGRAMFORMATS", "value read"),
-                ("SUPPORTEDPROGRAMFORMATS", "size query"), ("SUPPORTEDPROGRAMFORMATS", "value read"),
-                ("CUSTOM3", "size query"), ("NAME", "size query"), ("NAME", "value read"),
-                ("CUSTOM2", "size query"), ("SITES", "size query"), ("SITES", "value read"),
-            ), strict=True):
-                label(s, f"prop = QDMI_DEVICE_PROPERTY_{prop} · {mode}")
-            # snapshotCompilerTarget checks every site for ISZONE, reads the
-            # qubit count, then snapshots index, name, T1 and T2 for each site.
-            groups = (list(spans) for _, spans in groupby(children[10:], key=lambda span: span.name))
-            zones, qubits, sites, after = (next(groups, []) for _ in range(4))
-            if len(qubits) == 1 and qubits[0].name == "session_query_device_property":
-                for s in zones:
-                    label(s, "prop = QDMI_SITE_PROPERTY_ISZONE · value read")
-                label(qubits[0], "prop = QDMI_DEVICE_PROPERTY_QUBITSNUM · value read")
-                if (len(sites) == 5 * len(zones) and sites[0].name == "session_query_site_property"
-                        and after and after[0].name == "session_query_device_property"):
-                    fields = (("INDEX", "value read"), ("NAME", "size query"), ("NAME", "value read"),
-                              ("T1", "value read"), ("T2", "value read"))
-                    for s, (prop, mode) in zip(sites, fields * len(zones), strict=True):
-                        label(s, f"prop = QDMI_SITE_PROPERTY_{prop} · {mode}")
-    elif call.name == "job.get_counts()" and call.program_index is not None:
-        results = [s for s in children if s.name == "job_get_results"]
-        if len(results) == 4:
-            for s, result, mode in zip(results, ("KEYS", "KEYS", "VALUES", "VALUES"),
-                                       ("size query", "value read") * 2, strict=True):
-                label(s, f"result = QDMI_JOB_RESULT_HIST_{result} · programIndex = {call.program_index} · {mode}")
-    elif call.name == "job.get_program()" and call.program_index is not None:
-        reads = [s for s in children if s.name == "job_get_program"]
-        if len(reads) == 2:
-            for s, mode in zip(reads, ("size query", "value read"), strict=True):
-                label(s, f"programIndex = {call.program_index} · {mode}")
-
-
 def attach_native(root, spans, events):
     def index(span):
         children = [index(child) for child in span.children if child.end > child.start]
@@ -487,8 +406,8 @@ def attach_native(root, spans, events):
 
     # The runner uses one Python thread. These QDMI entry points execute
     # synchronously and identify that thread in the provider's thread numbering.
-    legacy = not calls
-    if legacy:
+    untraced = not calls
+    if untraced:
         def collect(branch):
             node, children = branch
             if node.call:
@@ -496,7 +415,7 @@ def attach_native(root, spans, events):
             for child in children:
                 collect(child)
         collect(phases)
-    call_index = root, [index(call) for call in (sorted(calls, key=lambda call: call.start) if legacy else outer_calls)]
+    call_index = root, [index(call) for call in (sorted(calls, key=lambda call: call.start) if untraced else outer_calls)]
 
     def enclosing_call(span):
         owner = locate(call_index, span)
@@ -533,20 +452,9 @@ def attach_native(root, spans, events):
                 if release == len(freed) or span.end <= freed[release]:
                     parent = owner
                     span.asynchronous = True
-        # Phase intervals may include the approximate submit call in older traces.
-        if legacy and parent.call and span.lane not in caller_lanes and not span.asynchronous:
+        if untraced and parent.call and span.lane not in caller_lanes and not span.asynchronous:
             parent = root
         parent.children.append(span)
-    opened = next((r for r in events if r["event"] == "device_open_end"), {})
-    historical_builds = {
-        "amazon.braket.iqm.emerald": "dd22a737f6c7b3d7a7a19d4dff7dba77906e9d3a",
-        "iqm.default": "9d15f7dc80377631ce0d73e0929fba084751256e",
-    }
-    if (events and events[0].get("frontend") in {"raw-qdmi-precompiled", "mqt-compiler"}
-            and opened.get("provider_revision") and not events[0].get("synthetic")
-            and historical_builds.get(opened.get("execution_device")) == opened["provider_revision"]):
-        for call in calls:
-            annotate_legacy_arguments(call)
     return [call for call in calls if call.call == "device.submit_job()"]
 
 
@@ -737,8 +645,6 @@ def read_service_spans(path, stage):
     def parse(row):
         if not isinstance(row, dict):
             raise ValueError("Each provider span must be a JSON object")
-        if row.get("synthetic") and not stage.get("synthetic"):
-            raise ValueError("Synthetic provider spans require a synthetic run")
         name = row["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Each provider span must have a name")
@@ -826,8 +732,6 @@ def preparation_trace(path, phase, arm, job_id, measurement):
     expected_stage = "compile" if phase == "compile" else "measure"
     if anchor.get("stage") != expected_stage or str(anchor.get("slurm_job_id")) != job_id:
         raise ValueError(f"{path}: unexpected preparation job or stage")
-    if bool(anchor.get("synthetic")) != bool(measurement.get("synthetic")):
-        raise ValueError(f"{path}: preparation and measurement disagree on synthetic data")
     workload = anchor.get("workload", {})
     if workload.get("backend", arm) != arm:
         raise ValueError(f"{path}: unexpected compiler backend")
@@ -855,8 +759,6 @@ def pipeline_view(run, stage, provider_spans, batches, retrieved_utc, counts_utc
     if not path.is_file():
         return None
     pipeline = json.loads(path.read_text())
-    if bool(stage.get("synthetic")) != bool(pipeline.get("synthetic")):
-        raise ValueError(f"{path}: pipeline and measurement disagree on synthetic data")
     jobs = pipeline["jobs"]
     measure_job = str(stage.get("slurm_job_id"))
     if not any(job["job_id"] == measure_job for job in jobs):
@@ -1107,7 +1009,7 @@ def make_report(run, submit_path, service_path=None, *, summary_only=False, brak
     if stage.get("stage") == "compile":
         if metric := totals.get("Python region · ProcessPoolExecutor.submit() → completed future"):
             cards.append(("Compiler worker round trip", metric[2]))
-        for key in ("TargetEnvironment.from_device()", "compile_program()", "serialize_program()", "serialize_sv1_program()"):
+        for key in ("TargetEnvironment.from_device()", "compile_program()", "serialize_program()"):
             if metric := totals.get(f"Python · {key}"):
                 cards.append((key, metric[2]))
     if summary_only:
@@ -1140,9 +1042,8 @@ def make_report(run, submit_path, service_path=None, *, summary_only=False, brak
             totals[f"Slurm · {label}"] = [1, ms, ms]
     return {
         "title": run.name, "device": device, "stage": stage.get("stage"), "host": stage.get("hostname"), "job": stage.get("slurm_job_id"),
-        "status": "Dummy data" if stage.get("synthetic") else status,
-        "scenario": stage.get("scenario") if stage.get("synthetic") else None,
-        "recorded_ms": recorded_ms, "complete": status in {"Counts saved", "Compilation complete"}, "synthetic": bool(stage.get("synthetic")),
+        "status": status,
+        "recorded_ms": recorded_ms, "complete": status in {"Counts saved", "Compilation complete"},
         "unaligned": unaligned, "client_clock_anchor_change_ns": clock_change,
         "workload": {key: workload.get(key) for key in ("molecule", "shadows", "shots", "batch_size", "batch_schedule", "depth_range",
                      "native_depth_mean", "manifest_sha256", "compilation_target", "execution_device", "provider_revision",
@@ -1474,11 +1375,9 @@ HTML = r"""<!doctype html>
   function timeline(report) {
   const root = experimentTimeline(report);
   const molecule = ({'H2':'H₂','H3+':'H₃⁺'}[report.workload.molecule]??report.workload.molecule??'H₂');
-  element('title').textContent = report.pipeline?molecule+' experiment · '+({'emerald':'Braket Emerald','eqe':'Euro-Q-Exa EQE1','sv1':'Braket SV1'}[report.title]??report.device):report.title;
+  element('title').textContent = report.pipeline?molecule+' experiment · '+({'emerald':'Braket Emerald','eqe':'Euro-Q-Exa EQE1'}[report.title]??report.device):report.title;
   element('context').textContent = [report.device, report.host, report.job && `Slurm ${report.job}`].filter(Boolean).join(' · ');
   element('status').textContent = report.status;
-  if (report.synthetic) element('context').textContent += ' · Illustrative client trace with synthetic durations';
-  if (report.scenario) element('context').textContent += '. '+report.scenario;
   showPipeline(report);
   if(report.pipeline) {
     element('totals-heading').textContent='Measurement timings and run summary';
@@ -1641,11 +1540,11 @@ HTML = r"""<!doctype html>
     element('backend-note').hidden=!backendMode;
     if(backendMode) {
       selected=backendJob.value==='all'?backendRows:backendRows.filter(s=>s.batch===Number(backendJob.value));
-      if(!report.synthetic && report.workload.execution_device?.startsWith('amazon.braket.')) {
+      if(report.workload.execution_device?.startsWith('amazon.braket.')) {
         const n=backendJob.value==='all'?report.batches.filter(b=>b.job_id).length:1;
         const covered=source=>new Set(selected.filter(s=>s.batch!=null && s.name.startsWith(source+' · ')).map(s=>s.batch)).size;
         element('backend-coverage').textContent=`CloudTrail covers ${covered('CloudTrail')}/${n} tasks. EventBridge covers ${covered('EventBridge')}/${n}. Both record events at 1 s resolution.`+
-          (report.workload.execution_device==='amazon.braket.sv1'?'':' QPU execution time requires a separate hardware measurement.');
+          ' QPU execution time requires a separate hardware measurement.';
       }
     }
     else if(scope.value.startsWith('phase/')) selected=root.children.filter(s=>s.phase===scope.value.slice(6));
@@ -1722,7 +1621,7 @@ HTML = r"""<!doctype html>
     element('title').textContent = 'QDMI scaling study';
     const completed = runs.filter(run => run.complete);
     element('context').textContent = `${completed.length} of ${runs.length} runs saved counts. Each cell summarizes independent runs.`;
-    element('status').textContent = runs.every(r=>r.synthetic) ? 'Dummy data' : 'Run comparison';
+    element('status').textContent = 'Run comparison';
     const keys = orderedStages(completed.flatMap(run => Object.keys(run.stages)));
     const parsers = ['C++ · nativeProgram()', 'C++ · nlohmann::json::parse()'];
     const choices = keys.map(key=>[key,key]);
@@ -1748,16 +1647,16 @@ HTML = r"""<!doctype html>
         const column = batchColumn(w);
         if (column === null) continue;
         const depth = w.depth_range?.join('–') ?? (w.native_depth_mean == null ? 'Unrecorded' : `Mixed · mean ${w.native_depth_mean.toFixed(1)}`);
-        const group = JSON.stringify([w.execution_device??run.device,w.compilation_target,run.synthetic,w.native_trace??run.native,Boolean(w.timing_baseline),w.polling_policy,w.poll_interval_seconds,w.manifest_sha256,w.provider_revision,w.aws_sdk_trace_build,w.shots,w.shadows,w.depth_range,w.native_depth_mean]);
-        if (!groups.has(group)) groups.set(group,{device:run.device, depth, workload:w, dummy:run.synthetic, native:run.native, cells:new Map()});
+        const group = JSON.stringify([w.execution_device??run.device,w.compilation_target,w.native_trace??run.native,Boolean(w.timing_baseline),w.polling_policy,w.poll_interval_seconds,w.manifest_sha256,w.provider_revision,w.aws_sdk_trace_build,w.shots,w.shadows,w.depth_range,w.native_depth_mean]);
+        if (!groups.has(group)) groups.set(group,{device:run.device, depth, workload:w, native:run.native, cells:new Map()});
         const cells=groups.get(group).cells;
         if (!cells.has(column)) cells.set(column,[]);
         cells.get(column).push(run);
       }
       const bars=[];
       const ordered=[...groups.values()].sort((a,b)=>a.device.localeCompare(b.device)||(a.workload.native_depth_mean??0)-(b.workload.native_depth_mean??0));
-      for (const {device,depth,workload:w,dummy,native,cells} of ordered) {
-        const row=tableRow(table,[`${device}${dummy?' (dummy)':''} · ${w.shadows} circuits × ${w.shots} shots`,depth]);
+      for (const {device,depth,workload:w,native,cells} of ordered) {
+        const row=tableRow(table,[`${device} · ${w.shadows} circuits × ${w.shots} shots`,depth]);
         row.title=[w.compilation_target,w.manifest_sha256,w.provider_revision,w.aws_sdk_trace_build,native?'Native trace on':'No native trace'].filter(Boolean).join('\n');
         for (const size of columns) {
           const cell=row.insertCell(), group=cells.get(size)??[], values=[];
@@ -1790,7 +1689,7 @@ HTML = r"""<!doctype html>
   if (data.timelines) {
     const panel = element('single').cloneNode(true);
     const devices = element('devices');
-    const labels = {'amazon.braket.iqm.emerald':'AWS Emerald', 'amazon.braket.sv1':'AWS SV1', 'iqm.default':'EQE1'};
+    const labels = {'amazon.braket.iqm.emerald':'AWS Emerald', 'iqm.default':'EQE1'};
     for (const run of data.timelines) {
       const label = labels[run.workload.execution_device] ?? run.device;
       const sameDevice = data.timelines.every(r=>r.workload.execution_device===run.workload.execution_device);

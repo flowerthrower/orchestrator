@@ -253,19 +253,6 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(names.count("reattach_start"), 2)
             self.assertEqual(len(events(run / "accepted-jobs.jsonl")), 3)
 
-    def test_batch_saved_by_an_earlier_version_is_restored_from_its_circuit_files(self):
-        with TemporaryDirectory() as tmp:
-            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
-            expected = corpus(root, 4)
-            measure(root, run, "--stop-after-accept", "1", expect=75)
-            batch = run / "raw-counts-batch-0000.json"
-            for index, raw in enumerate(json.loads(batch.read_text())["counts"]):
-                (run / f"raw-counts-{index:04d}.json").write_text(json.dumps(raw))
-            batch.unlink()
-            measure(root, run, "--resume")
-            self.assertEqual(names(run / "measure.resume-1.jsonl").count("batch_restored"), 1)
-            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
-
     def test_every_batch_is_queued_before_the_first_is_collected(self):
         with TemporaryDirectory() as tmp:
             root, run = Path(tmp) / "corpus", Path(tmp) / "run"

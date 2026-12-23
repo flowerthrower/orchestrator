@@ -23,3 +23,31 @@ The H3+ model and trial optimiser live in the AFQMC examples submodule
 repositories named in `sources.lock`.
 
 Tests: `python -m pytest demos/qc-afqmc/study` in the demo environment.
+
+## Changes
+
+Commit `78fab454` of this branch is the last one before these changes. Check it out
+to resume, report or audit the runs of 17 to 21 December 2026: this revision no
+longer reads their count files and controls.
+
+23 December 2026, for the queued rerun:
+
+- **Versions.** MQT Core 4.3.0 from its wheel, QDMI-on-IQM 1.7.0, Amazon Braket QDMI
+  1.5.0, AWS SDK for C++ 1.11.949, on Orchestrator main of that day.
+- **Protocols added.** `h3plus-queued-smoke` and `h3plus-queued-full`: every batch
+  of an arm is submitted before the first is collected, the drivers wait in their
+  own way, EQE1 runs the corpus once more as one job, and nothing is propagated.
+- **Counts.** One file per batch (`raw-counts-batch-NNNN.json`) and the event
+  `batch_counts_saved` for it. The reader of one file per circuit is gone.
+- **Control.** A control job holds two circuits. The reader of one-circuit controls
+  and of controls without numbered repetitions is gone.
+- **Drivers as released.** Removed from the Braket driver branch:
+  `QDMI_STUDY_MANUAL_POLL`, which switched off its background polls and downloads,
+  and `QDMI_STUDY_REQUIRE_PROGRAM_SET`, which sent one circuit as a program set.
+  An Emerald arm of the older protocols therefore polls and downloads in the
+  background now, which the December runs did not.
+- **Preflight.** `STUDY_PREFLIGHT_EQE_JOBS=1` asks EQE1 with four small jobs whether
+  it waits between jobs.
+- **Removed as unused.** The Braket SV1 simulator as a backend of preparation and
+  measurement; in the event browser, the handling of traces from before this study
+  and of illustrative dummy data.

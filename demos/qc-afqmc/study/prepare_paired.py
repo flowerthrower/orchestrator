@@ -30,7 +30,6 @@ EMERALD_SITES = (1, 2, 6, 5)
 H3_LADDER = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (0, 5), (1, 4))
 H3_EQE_SITES = ("QB48", "QB49", "QB50", "QB54", "QB53", "QB52")
 H3_EMERALD_SITES = (12, 13, 14, 22, 21, 20)
-SV1_ID = "amazon.braket.sv1"
 
 
 def digest(data):
@@ -73,13 +72,12 @@ def snapshot_target(environment, device_id, fmt, calibration_id):
     sites = [{"index": s.id, "name": s.name, "t1": s.t1, "t2": s.t2} for s in target.sites]
     operations = []
     for op in target.operations:
-        if op.name not in ({"rx", "rz", "cz", "measure"} if device_id == SV1_ID else {"prx", "cz", "measure"}):
+        if op.name not in {"prx", "cz", "measure"}:
             continue
         loci = [{"sites": t.sites, "fidelity": t.fidelity if t.fidelity is not None else op.fidelity}
                 for t in op.site_tuples]
         if not loci:
-            candidates = ([[s["index"]] for s in sites] if op.name != "cz" else
-                          CYCLE if device_id == SV1_ID else target.couplings)
+            candidates = [[s["index"]] for s in sites] if op.name != "cz" else target.couplings
             loci = [{"sites": list(c), "fidelity": op.fidelity} for c in candidates
                     if target.supports_operation(op.name, len(c), op.num_parameters, c)]
         operations.append({"name": op.name, "arity": op.arity.value, "parameters": op.num_parameters, "loci": loci})
@@ -299,35 +297,6 @@ def validate_prepared(output):
             "readout_states_per_circuit": 2**width}
 
 
-def serialize_sv1_program(record):
-    """Expand the reference PRX circuit into SV1 gates on four virtual wires."""
-    from mqt.core.mlir import QCProgram
-    from qiskit import QuantumCircuit, qasm3
-
-    circuit = QuantumCircuit(4, 4)
-    for name, sites, params in record["gates"]:
-        if name == "cz":
-            circuit.cz(*sites)
-        elif name == "prx":
-            angle, phase = params
-            circuit.rz(-phase, sites[0])
-            circuit.rx(angle, sites[0])
-            circuit.rz(phase, sites[0])
-        else:
-            raise ValueError(f"Unexpected shared gate {name}")
-    counts = circuit.count_ops()
-    metadata = {"gates": circuit.size(), "cz": counts.get("cz", 0), "depth": circuit.depth(),
-                "result_layout": {"raw_width": 4, "bits": record["measured"]}, "result_width": 4}
-    circuit.measure(range(4), range(4))
-    source = qasm3.dumps(circuit, includes=(), basis_gates=("rx", "rz", "cz"), disable_constants=True)
-    restored = QCProgram.from_openqasm_str(source).to_qiskit()
-    readout = sorted((restored.find_bit(op.qubits[0]).index, restored.find_bit(op.clbits[0]).index)
-                     for op in restored.data if op.operation.name == "measure")
-    if readout != [(i, i) for i in range(4)]:
-        raise ValueError(f"SV1 payload changed readout for shadow {record['index']}")
-    return source.encode(), metadata
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--molecule", choices=("h2", "h3plus"), default="h2")
@@ -337,7 +306,7 @@ def main():
                         help="AFQMC sources at the revision this Orchestrator commit records (default: the submodule)")
     parser.add_argument("--core-source", type=Path)
     parser.add_argument("--eqe-snapshot", type=Path)
-    parser.add_argument("--aws-backend", choices=("emerald", "sv1", "none"), default="emerald",
+    parser.add_argument("--aws-backend", choices=("emerald", "none"), default="emerald",
                         help="Use none to prepare only the EQE1 H2 corpus")
     parser.add_argument("--aws-snapshot", "--emerald-snapshot", type=Path)
     parser.add_argument("--live-qdmi", action="store_true", help="Read each live QDMI target and time paired compilations")
@@ -415,8 +384,7 @@ def prepare(args, stack):
 
     targets = {"eqe": (args.eqe_snapshot, "iqm.default", ProgramFormat.IQM_JSON)}
     if args.aws_backend != "none":
-        aws_id = SV1_ID if args.aws_backend == "sv1" else "amazon.braket.iqm.emerald"
-        targets[args.aws_backend] = (args.aws_snapshot, aws_id, ProgramFormat.QASM3)
+        targets[args.aws_backend] = (args.aws_snapshot, "amazon.braket.iqm.emerald", ProgramFormat.QASM3)
     args.output.mkdir(parents=True, exist_ok=False)
     if args.live_qdmi and not args.timing_baseline:
         from run_precompiled import MeasurementCapture
@@ -452,13 +420,6 @@ def prepare(args, stack):
         if any(op["loci"] is None for op in snapshot["operations"]):
             raise ValueError(f"Snapshot needs explicit native operation loci: {path}")
         snapshots[label] = (snapshot, data, fmt)
-        if label == "sv1":
-            names = {op["name"] for op in snapshot["operations"]}
-            if (not set(range(4)) <= {s["index"] for s in snapshot["sites"]}
-                    or not {"rx", "rz", "cz", "measure"} <= names):
-                raise ValueError("SV1 must support RX, RZ, CZ and readout on four virtual wires")
-            mappings[label] = (tuple(range(4)), {}, {})
-            continue
         mappings[label] = fixed_mapping(snapshot, label, args.molecule)
         mapping, pairs, _ = mappings[label]
         if args.live_qdmi:
@@ -574,14 +535,6 @@ def prepare(args, stack):
         mapping, _, metrics = mappings[label]
         sites = [site for site in snapshot["sites"] if site["index"] in mapping]
         directory = args.output / label
-        if label == "sv1":
-            for record in records:
-                with call(label, "serialize_sv1_program()", record["index"]):
-                    payload, metadata = serialize_sv1_program(record)
-                filename = f"shadow_{record['index']:04d}.qasm"
-                (directory / filename).write_bytes(payload)
-                artifacts[label].append({"file": f"{label}/{filename}", "sha256": digest(payload),
-                                         "format": fmt.name, **metadata})
         (directory / "snapshot.json").write_bytes(snapshot_bytes)
         devices[label] = {"device_id": snapshot["device_id"], "name": snapshot["name"],
                           **({"braket_capabilities_sha256": snapshot["braket_capabilities_sha256"]}

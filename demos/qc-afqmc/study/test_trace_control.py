@@ -63,7 +63,7 @@ class TraceControlTests(unittest.TestCase):
             mark("stage_start", 0, hostname="wolpy", slurm_job_id="11")
             mark("device_open_start", 1, execution_device="iqm.default")
             mark("device_open_end", 2)
-            mark("measurement_start", 3, execution_device="iqm.default", shadows=1, batch_size=1, shots=1,
+            mark("measurement_start", 3, execution_device="iqm.default", shadows=2, batch_size=2, shots=1,
                  timing_baseline=True, native_trace=False, provider_revision="test", poll_interval_seconds=1,
                  polling_policy="foreground-fixed-delay", manifest_sha256="test")
             mark("submission_start", 4, first_program=0, programs=1)
@@ -78,8 +78,8 @@ class TraceControlTests(unittest.TestCase):
             mark("measurement_end", 23)
             (path / "measure.jsonl").write_text("\n".join(map(json.dumps, rows)))
             (path / "accepted-jobs.jsonl").write_text(json.dumps(dict(device="iqm.default", manifest_sha256="test",
-                job_id="test", circuits=[dict(corpus_index=0, payload_sha256="payload")])))
-            (path / "measurements.json").write_text('{"output":[{"100000":1}]}')
+                job_id="test", circuits=[dict(corpus_index=index, payload_sha256="payload") for index in range(2)])))
+            (path / "measurements.json").write_text('{"output":[{"100000":1},{"000001":1}]}')
             metrics = observation(path, "iqm.default", False)[1]["metrics"]
             report = make_report(path, None, summary_only=True)
             self.assertEqual(metrics["submit_to_id_ms"], report["batches"][0]["id_ms"])

@@ -13,7 +13,7 @@ from time import perf_counter_ns
 from plot_timings import read_records
 
 # Two circuits, so that a control job is a batch like every job of a measurement: Braket takes
-# a single circuit as a task of another kind. Controls from before 2026-12-23 hold one circuit.
+# a single circuit as a task of another kind.
 CIRCUITS = 2
 
 
@@ -24,12 +24,12 @@ def observation(run, device, traced):
     stage, workload = events["stage_start"], events["measurement_start"]
     counts = json.loads((run / "measurements.json").read_text())
     histograms = counts["output"]
-    if ("measurement_end" not in events or len(circuits) not in {1, CIRCUITS}
-            or workload["shadows"] != len(circuits) or workload["batch_size"] != len(circuits)
+    if ("measurement_end" not in events or len(circuits) != CIRCUITS
+            or workload["shadows"] != CIRCUITS or workload["batch_size"] != CIRCUITS
             or workload["timing_baseline"] != (not traced) or workload["native_trace"] != traced
             or receipt["device"] != device or workload["execution_device"] != device
-            or [circuit["corpus_index"] for circuit in circuits] != list(range(len(circuits)))
-            or len(histograms) != len(circuits)
+            or [circuit["corpus_index"] for circuit in circuits] != list(range(CIRCUITS))
+            or len(histograms) != CIRCUITS
             or any(sum(histogram.values()) != workload["shots"] for histogram in histograms)
             or not stage["slurm_job_id"]):
         raise ValueError(f"{run}: expected a completed control job of {CIRCUITS} circuits on {device}")
@@ -141,8 +141,7 @@ def main():
     shown = {}
     for arm, device in (("eqe", "iqm.default"), ("emerald", "amazon.braket.iqm.emerald")):
         pair = root / arm
-        # Numbered repetitions; a control from before repetitions holds one pair directly.
-        repeats = sorted(path for path in pair.iterdir() if path.is_dir() and path.name.isdecimal()) or [pair]
+        repeats = sorted(path for path in pair.iterdir() if path.is_dir() and path.name.isdecimal())
         workload, rows, incomplete = None, [], []
         for repeat in repeats:
             if not all((repeat / mode / "measurements.json").is_file() for mode in ("traced", "baseline")):

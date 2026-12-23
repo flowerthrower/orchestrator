@@ -46,7 +46,6 @@ BRAKET_PROVIDER = locked_sources()["amazon-braket-qdmi"][:3]
 PROVIDERS = {
     "eqe": locked_sources()["iqm-qdmi"][:3],
     "emerald": BRAKET_PROVIDER,
-    "sv1": BRAKET_PROVIDER,
 }
 
 
@@ -233,16 +232,13 @@ def counts_file(output, first):
 
 
 def saved_counts(output, first, end):
-    """The histograms of a collected batch, or None. Runs before the batch files kept one file per circuit."""
+    """The histograms of a collected batch, or None."""
     path = counts_file(output, first)
     if path.is_file():
         saved = json.loads(path.read_text())
         if saved.get("first_program") != first or len(saved.get("counts", ())) != end - first:
             raise ValueError(f"{path.name} does not hold circuits {first} to {end - 1}")
         return saved["counts"]
-    files = [output / f"raw-counts-{index:04d}.json" for index in range(first, end)]
-    if all(file.is_file() for file in files):
-        return [json.loads(file.read_text()) for file in files]
     return None
 
 
@@ -299,8 +295,6 @@ def main():
     parser.add_argument("--timing-baseline", action="store_true",
                         help="Keep workflow events and results with Python-call, native and SDK timers disabled")
     args = parser.parse_args()
-    if args.backend == "sv1" and (args.paired_plan or (args.batch_size or 1) > 1):
-        parser.error("SV1 accepts one circuit per QuantumTask; use --batch-size 1 and omit the paired hardware plan")
     if args.eqe_single_batch and (args.backend != "eqe" or not args.paired_plan):
         parser.error("--eqe-single-batch requires --backend eqe and --paired-plan")
     if args.timing_baseline and args.native_trace:
@@ -321,8 +315,6 @@ def main():
                               args.timing_baseline or args.depth_range or args.resume
                               or args.stop_after_accept is not None):
         parser.error("--capture-wire requires a fresh traced hardware run")
-    if args.backend == "sv1" and manifest["devices"].get("sv1", {}).get("device_id") != "amazon.braket.sv1":
-        parser.error("SV1 requires a corpus prepared for amazon.braket.sv1")
     plan_metadata = {}
     batch_sizes = None
     if args.paired_plan:
@@ -359,12 +351,8 @@ def main():
         args.batch_size = 1
     if args.batch_size > STUDY_BATCH_LIMIT and not args.eqe_single_batch:
         parser.error(f"The paired study uses a maximum batch size of {STUDY_BATCH_LIMIT}")
-    if args.backend == "sv1":
-        sizes = [dict(corpus_index=record["index"], gates=artifact["gates"], cz=artifact["cz"], depth=artifact["depth"])
-                 for record, artifact in zip(manifest["native_circuits"], manifest["artifacts"]["sv1"], strict=True)]
-    else:
-        sizes = [circuit_size(record) for record in manifest["native_circuits"]]
-    if args.backend in {"sv1", "emerald"} and not args.simulate:
+    sizes = [circuit_size(record) for record in manifest["native_circuits"]]
+    if args.backend == "emerald" and not args.simulate:
         uri = os.getenv("AMZN_BRAKET_TASK_RESULTS_S3_URI", "")
         bucket, _, prefix = uri.removeprefix("s3://").partition("/")
         if not uri.startswith("s3://") or not bucket.strip() or not prefix.strip():
@@ -461,14 +449,12 @@ def main():
     if args.backend == "emerald" and not args.simulate:
         # Never Braket's compiler: the driver refuses a program it would not send verbatim.
         os.environ["QDMI_STUDY_REQUIRE_VERBATIM"] = "1"
-    elif args.backend == "sv1":
-        os.environ.pop("QDMI_STUDY_REQUIRE_VERBATIM", None)
     if args.timing_baseline:
         os.environ.pop("QDMI_STUDY_TRACE", None)
         os.environ.pop("QDMI_STUDY_AWS_SDK_TRACE", None)
     if args.native_trace:
         os.environ["QDMI_STUDY_TRACE"] = str(trace_path)
-    if args.backend in {"emerald", "sv1"} and not args.simulate and os.getenv("QDMI_STUDY_TRACE"):
+    if args.backend == "emerald" and not args.simulate and os.getenv("QDMI_STUDY_TRACE"):
         sdk_path = trace_path.with_name(f"aws-sdk{attempt}.jsonl")
         os.environ["QDMI_STUDY_AWS_SDK_TRACE"] = str(sdk_path)
     from mqt.core.qdmi import CustomProperty, Job, ProgramFormat, builtin_driver
