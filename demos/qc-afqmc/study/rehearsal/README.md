@@ -9,6 +9,5 @@ that an interrupted run can ask for them again.
 
 - `eqe-snapshot.json`, `emerald-snapshot.json`: compiler targets recorded from EQE1
   and Emerald on 27 November 2026. They only need to contain the study's fixed sites.
-- `emerald-capabilities.jsonl`: placeholder job limits for the planner.
 
 Nothing here is read by a hardware run.

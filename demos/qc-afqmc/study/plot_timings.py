@@ -167,12 +167,6 @@ def frontend_tree(events, native):
     return root, batches_by_job
 
 
-CAPABILITY_EVENTS = {
-    "physical_qubits", "verbatim", "shots_minimum", "shots_maximum",
-    "maximum_executables", "minimum_total_shots", "maximum_total_shots",
-}
-
-
 QDMI_ENTRY_POINTS = {
     "session_alloc", "session_init", "session_free", "session_set_parameter", "session_query_device_property",
     "session_query_site_property", "session_query_operation_property",
@@ -303,8 +297,6 @@ def native_forest(records, device_id):
                IQM_REGIONS if device_id.startswith("iqm.") else {})
     for row in sorted(records, key=lambda r: (r["start_ns"], -r.get("end_ns", r["start_ns"]))):
         name = row["event"]
-        if name in CAPABILITY_EVENTS:
-            continue
         start = row["start_ns"]
         end = row.get("end_ns", start)
         detail = row.get("remote_id", "")

@@ -13,7 +13,7 @@ import unittest
 from mqt.core.mlir import QCProgram
 from qiskit import QuantumCircuit
 
-from plan_paired_run import choose_workload, corpus_limits
+from plan_paired_run import choose_workload
 from prepare_paired import H3_EQE_SITES, H3_EMERALD_SITES, H3_LADDER, archive_native, compile_in_worker, submit_compilation, validate_prepared
 from verify_wire import verify, verify_emerald
 
@@ -37,34 +37,17 @@ class H3CompilationTests(unittest.TestCase):
         self.assertLessEqual(spans[-1][2], end)
         self.assertLessEqual(end, collected)
 
-    def test_plan_from_discovery_snapshot_without_trace(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            metadata = root / "compile/emerald/capabilities.json"
-            metadata.parent.mkdir(parents=True)
-            capabilities = dict(physical_qubits=True, verbatim=True, shots_minimum=1, shots_maximum=1000,
-                                maximum_executables=2, minimum_total_shots=1, maximum_total_shots=200)
-            raw = json.dumps(capabilities).encode()
-            metadata.write_bytes(raw)
-            manifest = {"devices": {"emerald": {"braket_capabilities_sha256": sha256(raw).hexdigest()}}}
-            eqe = dict(max_circuits=2, max_shots_per_job=200, max_shots_per_circuit=100)
-            result = choose_workload(3, corpus_limits(root, manifest), eqe, shots_per_circuit=100)
-            self.assertEqual(result["batch_sizes"], [1, 2])
-            metadata.write_bytes(raw + b"\n")
-            with self.assertRaisesRegex(ValueError, "do not match"):
-                corpus_limits(root, manifest)
-
     def test_fixed_plan_keeps_batch_and_shot_counts(self):
-        capabilities = dict(shots_minimum=1, shots_maximum=1000, maximum_executables=100,
-                            minimum_total_shots=200, maximum_total_shots=200000)
         eqe = dict(max_circuits=2000, max_shots_per_job=200000, max_shots_per_circuit=100)
-        result = choose_workload(2000, capabilities, eqe, shots_per_circuit=100, fixed_batch_size=100)
+        result = choose_workload(2000, eqe, shots_per_circuit=100, fixed_batch_size=100)
         self.assertEqual(result["batch_sizes"], [100] * 20)
         self.assertEqual(result["shots_per_device"], 200000)
         with self.assertRaises(ValueError):
-            choose_workload(2000, capabilities, eqe, 9999, shots_per_circuit=100, fixed_batch_size=100)
+            choose_workload(2000, {**eqe, "max_shots_per_job": 9999}, shots_per_circuit=100, fixed_batch_size=100)
         with self.assertRaises(ValueError):
-            choose_workload(2001, capabilities, eqe, shots_per_circuit=100, fixed_batch_size=100)
+            choose_workload(2001, eqe, shots_per_circuit=100, fixed_batch_size=100)
+        with self.assertRaises(ValueError):
+            choose_workload(2000, eqe, shots_per_circuit=101, fixed_batch_size=100)
 
     def test_braket_verbatim_scope_and_physical_readout(self):
         source = 'OPENQASM 3;\ninclude "stdgates.inc";\nbit[2] c;\nprx(1.0, 0.0) $1;\ncz $1, $2;\n'

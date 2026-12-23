@@ -38,7 +38,6 @@ if [[ ${STUDY_BUILD_PLAN:-0} == 1 ]]; then
     plan_limits=(--eqe-max-shots-per-circuit "${EQE_MAX_SHOTS_PER_CIRCUIT:?}"
                  --eqe-max-shots-per-job "${EQE_MAX_SHOTS_PER_JOB:?}")
     if [[ -n ${EQE_MAX_CIRCUITS:-} ]]; then plan_limits+=(--eqe-max-circuits "$EQE_MAX_CIRCUITS"); fi
-    if [[ $aws_backend == emerald && -n ${EMERALD_MAX_SHOTS_PER_JOB:-} ]]; then plan_limits+=(--emerald-max-shots-per-job "$EMERALD_MAX_SHOTS_PER_JOB"); fi
     if [[ -n ${STUDY_SHOTS_PER_CIRCUIT:-} ]]; then plan_limits+=(--shots-per-circuit "$STUDY_SHOTS_PER_CIRCUIT"); fi
     if [[ -n ${STUDY_PAIRED_BATCH_SIZE:-} ]]; then plan_limits+=(--fixed-batch-size "$STUDY_PAIRED_BATCH_SIZE"); fi
 fi
@@ -60,10 +59,6 @@ if [[ ${STUDY_BUILD_PLAN:-0} == 1 ]]; then
     plan="$corpus/paired-plan.json"
     if [[ ${STUDY_REHEARSAL:-0} == 1 ]]; then
         plan_limits+=(--offline)
-        if [[ $aws_backend == emerald ]]; then
-            mkdir -p "$corpus/compile/emerald"
-            cp "$study_code/rehearsal/emerald-capabilities.jsonl" "$corpus/compile/emerald/native.jsonl"
-        fi
     fi
     study_stage_command --label plan uv run --no-project --active python "$study_code/plan_paired_run.py" \
         --corpus "$corpus" "${plan_limits[@]}" --output "$plan"

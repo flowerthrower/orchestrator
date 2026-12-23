@@ -230,24 +230,6 @@ class StudyDriverTests(unittest.TestCase):
                                      capture_output=True, text=True)
             self.assertEqual(refused.returncode, 2)
 
-    def test_preflight_plans_every_paired_schedule_against_emerald_limits(self):
-        from preflight_probe import emerald_schedules
-
-        limits = {"physical_qubits": True, "verbatim": True, "shots_minimum": 1, "shots_maximum": 20000,
-                  "maximum_executables": 100, "minimum_total_shots": 1, "maximum_total_shots": 1000000}
-        self.assertEqual(emerald_schedules(limits, {}), "limits admit 20 batches of 100, 4 batches of 4, 2 batches of 4")
-        for change, reason in (({"maximum_executables": 50}, "2000 circuits in batches of 100"),
-                               ({"maximum_total_shots": 5000}, "2000 circuits in batches of 100"),
-                               ({"shots_maximum": 50}, "2000 circuits in batches of 100"),
-                               ({"minimum_total_shots": 1000}, "16 circuits in batches of 4"),
-                               ({"verbatim": False}, "verbatim")):
-            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, reason):
-                emerald_schedules({**limits, **change}, {})
-        with self.assertRaisesRegex(RuntimeError, "2000 circuits"):
-            emerald_schedules(limits, {"EMERALD_MAX_SHOTS_PER_JOB": "9000"})
-        with self.assertRaisesRegex(RuntimeError, "2000 circuits"):
-            emerald_schedules(limits, {"EQE_MAX_CIRCUITS": "64"})
-
     def test_pause_probe_tells_a_waiting_device_from_a_probe_that_cannot_run(self):
         from mqt.core.qdmi import Job
 

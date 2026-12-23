@@ -43,9 +43,14 @@ longer reads their count files and controls.
   and of controls without numbered repetitions is gone.
 - **Drivers as released.** Removed from the Braket driver branch:
   `QDMI_STUDY_MANUAL_POLL`, which switched off its background polls and downloads,
-  and `QDMI_STUDY_REQUIRE_PROGRAM_SET`, which sent one circuit as a program set.
+  `QDMI_STUDY_REQUIRE_PROGRAM_SET`, which sent one circuit as a program set, and
+  `QDMI_STUDY_CAPABILITIES_FILE`, which wrote the job limits Braket reports to a file.
   An Emerald arm of the older protocols therefore polls and downloads in the
   background now, which the December runs did not.
+- **Batch plan.** Batch size and shots are the protocol's own numbers, checked against
+  the EQE1 limits you set. Emerald's reported limits are no longer read, in preflight,
+  preparation or the plan; the driver refuses a job outside them before sending it.
+  `EMERALD_MAX_SHOTS_PER_JOB` is gone.
 - **Preflight.** `STUDY_PREFLIGHT_EQE_JOBS=1` asks EQE1 with four small jobs whether
   it waits between jobs.
 - **Removed as unused.** The Braket SV1 simulator as a backend of preparation and

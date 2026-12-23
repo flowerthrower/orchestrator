@@ -437,7 +437,6 @@ def main():
     except OSError as error:
         print(f"No lock on {args.output} ({error}); make sure that no other job measures this arm", file=sys.stderr)
     trace_path = args.output.resolve() / f"native{attempt}.jsonl"
-    os.environ.pop("QDMI_STUDY_CAPABILITIES_FILE", None)
     if args.capture_wire:
         os.environ["QDMI_STUDY_WIRE_PROGRAMS"] = str(args.output.resolve() / "wire-programs.jsonl")
     else:

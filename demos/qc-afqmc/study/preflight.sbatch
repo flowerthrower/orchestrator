@@ -87,7 +87,6 @@ if [[ ${STUDY_REHEARSAL:-0} != 1 ]]; then
         for service in braket s3 sts; do
             step "network $service.$AWS_REGION" reach "https://$service.$AWS_REGION.amazonaws.com"
         done
-        export STUDY_PREFLIGHT_CAPABILITIES="$study_stage_prefix.emerald-capabilities.json"
         step 'device emerald' "${launch[@]}" device emerald
     fi
 fi

@@ -124,31 +124,6 @@ def cores():
     return 0
 
 
-# circuits, batch size: the paired schedules of study.sh (full, smoke, recovery), all at 100 shots per circuit
-PAIRED_SCHEDULES = ((2000, 100), (16, 4), (8, 4))
-
-
-def emerald_schedules(limits, environ):
-    """Plan every paired schedule against Emerald's limits now; a run does it only after compiling."""
-    from plan_paired_run import choose_workload
-
-    limits = dict(limits)
-    if limits.pop("physical_qubits", None) is not True or limits.pop("verbatim", None) is not True:
-        raise RuntimeError("Emerald must advertise physical qubits and verbatim execution")
-    # Limits that are not set yet are checked by preflight.sh; here they must not hide Emerald's own.
-    eqe = {"max_circuits": int(environ.get("EQE_MAX_CIRCUITS") or 2000),
-           "max_shots_per_circuit": int(environ.get("EQE_MAX_SHOTS_PER_CIRCUIT") or 100),
-           "max_shots_per_job": int(environ.get("EQE_MAX_SHOTS_PER_JOB") or 200000)}
-    ceiling = int(environ["EMERALD_MAX_SHOTS_PER_JOB"]) if environ.get("EMERALD_MAX_SHOTS_PER_JOB") else None
-    for circuits, batch in PAIRED_SCHEDULES:
-        try:
-            choose_workload(circuits, limits, eqe, ceiling, shots_per_circuit=100, fixed_batch_size=batch)
-        except ValueError as error:
-            raise RuntimeError(f"The limits of both devices do not admit {circuits} circuits in batches of {batch} "
-                               f"at 100 shots: {error}") from error
-    return "limits admit " + ", ".join(f"{circuits // batch} batches of {batch}" for circuits, batch in PAIRED_SCHEDULES)
-
-
 def device(arm):
     sys.path.insert(0, str(STUDY))
     from run_precompiled import PROVIDERS, QDMI_VERSION
@@ -160,15 +135,12 @@ def device(arm):
     if installed.version != required_version or revision != required_revision:
         raise RuntimeError(f"Expected {package} {required_version} at {required_revision}; "
                            f"found {installed.version} at {revision}. Run install.sh again")
-    capabilities = None
     if arm == "eqe":
         device_id, fmt = "iqm.default", "IQM_JSON"
         parameters = dict(base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
                           token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
     else:
         device_id, fmt, parameters = "amazon.braket.iqm.emerald", "QASM3", {}
-        capabilities = Path(os.environ["STUDY_PREFLIGHT_CAPABILITIES"])
-        os.environ["QDMI_STUDY_CAPABILITIES_FILE"] = str(capabilities)
     from mqt.core.mlir import TargetEnvironment
     from mqt.core.qdmi import ProgramFormat, builtin_driver
 
@@ -191,10 +163,6 @@ def device(arm):
         except Exception as error:  # noqa: BLE001 - optional property
             facts.append(f"{query} unavailable ({type(error).__name__})")
     print(f"device {arm}: " + ", ".join(facts))
-    if capabilities is not None:
-        reported = capabilities.read_text(encoding="utf-8").strip()
-        print(f"device {arm}: limits reported by Braket: {reported}")
-        print(f"device {arm}: {emerald_schedules(json.loads(reported), os.environ)}")
     if stop:
         print(f"device {arm}: the device is not accepting jobs now; BUSY would be routine, this is not")
         return 2

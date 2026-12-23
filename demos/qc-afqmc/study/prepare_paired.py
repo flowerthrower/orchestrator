@@ -399,18 +399,8 @@ def prepare(args, stack):
     for label, (path, expected, fmt) in targets.items():
         if args.live_qdmi:
             directory = args.output.resolve() / "compile" / label
-            if label == "emerald":
-                directory.mkdir(parents=True, exist_ok=True)
-                capabilities_path = directory / "capabilities.json"
-                os.environ["QDMI_STUDY_CAPABILITIES_FILE"] = str(capabilities_path)
-            try:
-                with call(label, "live_target()"):
-                    environment, snapshot = live_target(label, expected, fmt, directory, captures.get(label))
-            finally:
-                if label == "emerald":
-                    os.environ.pop("QDMI_STUDY_CAPABILITIES_FILE", None)
-            if label == "emerald":
-                snapshot["braket_capabilities_sha256"] = digest(capabilities_path.read_bytes())
+            with call(label, "live_target()"):
+                environment, snapshot = live_target(label, expected, fmt, directory, captures.get(label))
             data = (json.dumps(snapshot, indent=2, allow_nan=False) + "\n").encode()
         else:
             data = path.read_bytes()
@@ -537,8 +527,6 @@ def prepare(args, stack):
         directory = args.output / label
         (directory / "snapshot.json").write_bytes(snapshot_bytes)
         devices[label] = {"device_id": snapshot["device_id"], "name": snapshot["name"],
-                          **({"braket_capabilities_sha256": snapshot["braket_capabilities_sha256"]}
-                             if args.live_qdmi and label == "emerald" else {}),
                           "mapping": list(mapping), "snapshot_sha256": digest(snapshot_bytes),
                           "mapping_names": [next(site["name"] for site in sites if site["index"] == q) for q in mapping],
                           "snapshot_retrieved_utc": snapshot["retrieved_utc"], "calibration_id": snapshot["calibration_id"],
