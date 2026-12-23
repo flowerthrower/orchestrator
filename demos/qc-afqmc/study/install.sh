@@ -14,10 +14,11 @@ export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$study/logs" "$study/providers"
 marks="$study/logs/install.tsv"
 branch=study/beast-afqmc
-# The compiler SDK that the pinned MQT Core builds against.
-mlir_version=23.1.7
-mlir_url=https://github.com/munich-quantum-software/portable-mlir-toolchain/releases/download/2026.12.07/llvm-mlir_llvmorg-23.1.7_x86_64-unknown-linux-gnu_noassert.tar.zst
-mlir_sha256=b3c86c35cea494063b35ba4905b89914d8c382455f912db03a4617ea21386b5d
+# MQT Core 4.3.0 comes as a wheel from PyPI for glibc 2.28 and newer. Only an older system
+# builds it from source, against this compiler SDK.
+mlir_version=23.1.8
+mlir_url=https://github.com/munich-quantum-software/portable-mlir-toolchain/releases/download/2026.12.21/llvm-mlir_llvmorg-23.1.8_x86_64-unknown-linux-gnu_noassert.tar.zst
+mlir_sha256=7b46ca4ba874b1543511564d8cc6922243be81867d09734c9a8990acc6d647a8
 
 # Run one step in a subshell that stops at its first failing command. Bash ignores
 # "set -e" inside a function that is called on the left of "||", so no step is called that way.
@@ -89,6 +90,14 @@ sources() {
     echo "Sources are in place. Build next, inside a CPU allocation: bash -l ./install.sh build" >&2
 }
 
+# The wheels of MQT Core are built for glibc 2.28 and newer on x86-64 and ARM64.
+wheel_fits() {
+    local libc
+    libc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || return 1
+    [[ $(uname -m) =~ ^(x86_64|aarch64)$ && $libc == glibc\ * ]] || return 1
+    [[ $(printf '%s\n' 2.28 "${libc#glibc }" | sort -V | head -n 1) == 2.28 ]]
+}
+
 mlir_root="$HOME/.local/opt/llvm-mlir"
 compiler_sdk() {
     local root=$mlir_root sdk
@@ -140,7 +149,9 @@ build() {
         export CMAKE_PREFIX_PATH="$ssl_prefix:$curl_prefix${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
     fi
     export CMAKE_BUILD_PARALLEL_LEVEL="$SLURM_CPUS_PER_TASK"
-    if [[ -z ${MLIR_DIR:-} && -z ${LLVM_DIR:-} ]]; then
+    if wheel_fits; then
+        echo "MQT Core comes as a wheel: $(getconf GNU_LIBC_VERSION)" >&2
+    elif [[ -z ${MLIR_DIR:-} && -z ${LLVM_DIR:-} ]]; then
         timed 'build compiler sdk' compiler_sdk
         export LLVM_DIR="$mlir_root/$mlir_version/lib/cmake/llvm" MLIR_DIR="$mlir_root/$mlir_version/lib/cmake/mlir"
     fi

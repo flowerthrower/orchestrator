@@ -21,8 +21,9 @@ from time import perf_counter_ns
 from urllib.parse import unquote, urlparse
 
 DEMO = Path(__file__).resolve().parent.parent
-CORE = "0cc0d2e42782052a1ad5efbfaa1ef6e07ee93114"
-CORE_VERSION = "4.3.0.dev0"
+# The release is installed from PyPI. The commit is the release tag, for a build from source.
+CORE = "95c0816a2a7c016f144bbbe5dc893be3de513a67"
+CORE_VERSION = "4.3.0"
 CYCLE = ((0, 1), (1, 2), (2, 3), (0, 3))
 EQE_SITES = ("QB48", "QB49", "QB53", "QB52")
 EMERALD_SITES = (1, 2, 6, 5)
@@ -133,10 +134,11 @@ def compiler_settings(sites, edges, fmt, seed):
     from mqt.core.mlir import CompilationOptions, CompilerTarget as Target, MappingOptions, PayloadSpecification, TargetEnvironment
     from mqt.core.qdmi import ProgramFormat
 
-    target = Target("study-six-ladder" if len(sites) == 6 else "study-four-cycle", [Target.Site(site, name) for site, name in sites],
+    target = Target([Target.Site(site, name) for site, name in sites],
                     connectivity=Target.Connectivity(edges), native_operations=Target.NativeOperations([
                         Target.OperationCapability("prx", 1, 2), Target.OperationCapability("cz", 2, 0, edges),
-                        Target.OperationCapability("measure", 1, 0)]))
+                        Target.OperationCapability("measure", 1, 0)]),
+                    name="study-six-ladder" if len(sites) == 6 else "study-four-cycle")
     environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat[fmt]))
     return environment, CompilationOptions(seed=seed, mapping=MappingOptions(trials=8))
 

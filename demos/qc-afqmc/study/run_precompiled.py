@@ -21,14 +21,14 @@ import time
 
 from plan_paired_run import STUDY_BATCH_LIMIT
 
-CORE_VERSION = "4.3.0.dev0"
+CORE_VERSION = "4.3.0"
 QDMI_VERSION = "1.4.1"
 POLL_INTERVAL_SECONDS = 1
 # A status query may fail for this long before the batch is given up. The job stays accepted.
 POLL_ERROR_TOLERANCE_SECONDS = 1800
 RETRIEVAL_ATTEMPTS = 5
 RETRIEVAL_BACKOFF_SECONDS = float(os.environ.get("STUDY_RETRIEVAL_BACKOFF_SECONDS", 5))
-AWS_SDK_TRACE_BUILD = "aws-sdk-cpp/1.11.946 curl timing v3"
+AWS_SDK_TRACE_BUILD = "aws-sdk-cpp/1.11.949 curl timing v3"
 SOURCES_LOCK = Path(__file__).with_name("sources.lock")
 
 

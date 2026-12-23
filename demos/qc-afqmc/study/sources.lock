@@ -1,4 +1,4 @@
 # Provider sources this study revision was validated with: package, version, commit, repository.
-iqm-qdmi	1.7.0.dev0	644aa271d88fdbd5d8eb8651d12e2f60c034088d	https://github.com/flowerthrower/QDMI-on-IQM.git
-amazon-braket-qdmi	1.5.0.dev0	09bc22d4a2aea085ef0df23466e00beb8ea61bca	https://github.com/flowerthrower/amazon-braket-qdmi-device.git
-aws-sdk-cpp	1.11.946	6f3d1d28415fde1f6b39cac05d139d443c1a66ab	https://github.com/flowerthrower/aws-sdk-cpp.git
+iqm-qdmi	1.7.0	f358e020bb6ae57a221b9917a718322b49ed4f72	https://github.com/flowerthrower/QDMI-on-IQM.git
+amazon-braket-qdmi	1.5.0	4cb98359318e634fd7133dc0ad9d624be282df53	https://github.com/flowerthrower/amazon-braket-qdmi-device.git
+aws-sdk-cpp	1.11.949	c34f896b915adb7e46a7763bc2b2843226a40c2e	https://github.com/flowerthrower/aws-sdk-cpp.git
