@@ -285,8 +285,8 @@ def main():
     parser.add_argument("--submit-first", action="store_true",
                         help="Submit every batch before collecting the first, so the device's queue holds them all")
     parser.add_argument("--waiting", choices=("poll", "device"), default="poll",
-                        help="poll: one status query per second from here, the same on every device (default). "
-                             "device: the driver's own wait, and Braket's background result download")
+                        help="poll: one status query per second from here (default). device: the driver's own wait. "
+                             "The Braket driver polls and downloads in the background in both")
     parser.add_argument("--resume", action="store_true",
                         help="Continue in an existing output directory: keep collected batches, re-attach to the "
                              "accepted job that was not collected, and submit only the remaining batches")
@@ -455,21 +455,15 @@ def main():
     else:
         os.environ.pop("QDMI_STUDY_WIRE_PROGRAMS", None)
     sdk_path = None
-    manual_poll = args.backend in {"eqe", "emerald"} and args.waiting == "poll"
+    study_polls = args.backend in {"eqe", "emerald"} and args.waiting == "poll"
     # The local simulator reads OpenQASM only. A rehearsal samples EQE1's IQM JSON payloads itself.
     offline = args.simulate and formats == {"IQM_JSON"}
     if args.backend == "emerald" and not args.simulate:
         os.environ["QDMI_STUDY_REQUIRE_PROGRAM_SET"] = "1"
         os.environ["QDMI_STUDY_REQUIRE_VERBATIM"] = "1"
-        # Polling from here would run beside the driver's background polls and downloads, so it turns them off.
-        if manual_poll:
-            os.environ["QDMI_STUDY_MANUAL_POLL"] = "1"
-        else:
-            os.environ.pop("QDMI_STUDY_MANUAL_POLL", None)
     elif args.backend == "sv1":
         os.environ.pop("QDMI_STUDY_REQUIRE_VERBATIM", None)
         os.environ.pop("QDMI_STUDY_REQUIRE_PROGRAM_SET", None)
-        os.environ.pop("QDMI_STUDY_MANUAL_POLL", None)
     if args.timing_baseline:
         os.environ.pop("QDMI_STUDY_TRACE", None)
         os.environ.pop("QDMI_STUDY_AWS_SDK_TRACE", None)
@@ -500,9 +494,9 @@ def main():
         execution_id = DEVICE_ID
     compilation = manifest.get("compilation", "offline-precompiled")
     workload = dict(shadows=len(entries), shots=shots, batch_size=args.batch_size, timing_baseline=args.timing_baseline,
-                    polling_policy="foreground-fixed-delay" if manual_poll else "device-wait",
+                    polling_policy="foreground-fixed-delay" if study_polls else "device-wait",
                     submission="all-first" if args.submit_first else "one-at-a-time",
-                    poll_interval_seconds=POLL_INTERVAL_SECONDS if manual_poll else None,
+                    poll_interval_seconds=POLL_INTERVAL_SECONDS if study_polls else None,
                     depth_range=args.depth_range, native_depth_mean=sum(s["depth"] for s in sizes) / len(sizes),
                     compilation_target=target_id, execution_device=execution_id, native_trace=bool(os.getenv("QDMI_STUDY_TRACE")),
                     molecule=manifest["molecule"].get("molecule", "H2"), wait_seconds=args.wait_seconds,
@@ -609,7 +603,7 @@ def main():
                 ["git", "-C", str(args.orchestrator), "rev-parse", "HEAD"], text=True).strip(),
         )
         def wait_for(job, job_id, first):
-            if manual_poll:
+            if study_polls:
                 status, polls = poll_until_terminal(job, job_id, capture, args.wait_seconds)
             else:
                 status, polls = wait_until_terminal(job, job_id, capture, args.wait_seconds), None
