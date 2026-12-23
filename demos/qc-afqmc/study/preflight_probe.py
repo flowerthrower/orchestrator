@@ -1,12 +1,14 @@
 """Checks of the study environment that need Python. Used by preflight.sh and its test jobs.
 
-Nothing here submits a quantum job, and no credential is ever printed.
+Only `pause` submits quantum jobs, and only when asked for. No credential is ever printed.
 
   token HOURS    how long the EQE1 credentials stay valid (exit 2: warning)
   imports        every package the three stages import, at the pinned versions
   cores          the physical cores of this step, which H3+ preparation pins its two compilers to
   device ARM     open eqe or emerald the way preparation does and read its target;
                  for emerald also check its limits against every schedule of the study
+  pause          four one-circuit jobs to EQE1 over 75 s, to see whether it serves jobs without
+                 the ten-minute waits of 2026-12-17 (exit 1: it waits; exit 2: the probe itself failed)
   mpi NODES      one MPI program on every rank: propagation's imports, hosts, collectives, pinning,
                  and data between every two ranks
   pair NODES     only the data between every two ranks, to find the node that breaks a larger set
@@ -199,6 +201,43 @@ def device(arm):
     return 0
 
 
+def pause(jobs=4, spacing=25.0, limit=30.0, device=None, sleep=time.sleep):
+    """Time one-circuit jobs from submission to their end.
+
+    On 2026-12-17 EQE1 served jobs for about a minute and then started none for about ten.
+    Jobs spread over more than a minute meet such a wait if there is one.
+    """
+    try:
+        from mqt.core.qdmi import Job, ProgramFormat, builtin_driver
+
+        if device is None:
+            device = builtin_driver.open_device(
+                "iqm.default", base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
+                token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
+        qubit = next(name for name in (site.name() for site in device.sites()) if name)
+        program = json.dumps({"name": "main", "instructions": [
+            {"name": "measure", "locus": [qubit], "args": {"key": "c_1_0_0"}}]})
+        began = time.monotonic()
+        seconds = []
+        for index in range(jobs):
+            sleep(max(0.0, began + index * spacing - time.monotonic()))
+            start = time.monotonic()
+            job = device.submit_job([program], ProgramFormat.IQM_JSON, num_shots=10)
+            if not job.wait(600) or job.check() != Job.Status.DONE:
+                print(f"pause: job {index + 1} of {jobs} did not finish within ten minutes: EQE1 is not serving jobs now")
+                return 1
+            seconds.append(time.monotonic() - start)
+    except Exception as error:  # noqa: BLE001 - a probe that cannot run says nothing about the device
+        print(f"pause: the probe could not run ({type(error).__name__}: {str(error)[:200]}); EQE1 was not tested for waits")
+        return 2
+    took = ", ".join(f"{value:.1f}" for value in seconds)
+    print(f"pause: {jobs} one-circuit jobs on {qubit} over {time.monotonic() - began:.0f} s took {took} s from submission to end")
+    if max(seconds) > limit:
+        print(f"pause: a job waited more than {limit:.0f} s; a measurement now would hold these waits")
+        return 1
+    return 0
+
+
 def exchange(comm):
     """Send a megabyte from every rank to every other rank. True where all of it arrived intact.
 
@@ -276,6 +315,8 @@ if __name__ == "__main__":
         sys.exit(cores())
     if command == "device":
         sys.exit(device(rest[0]))
+    if command == "pause":
+        sys.exit(pause())
     if command == "mpi":
         sys.exit(mpi(int(rest[0])))
     if command == "pair":

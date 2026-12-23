@@ -120,6 +120,32 @@ class StudyDriverTests(unittest.TestCase):
             self.assertIn("--dependency=afterok:eqe-measure,afterany:eqe-single-measure", jobs["eqe-propagate"])
             self.assertIn("--dependency=afterok:eqe-single-measure --", jobs["eqe-single-propagate"])
 
+    def test_queued_protocol_measures_three_arms_and_does_not_propagate(self):
+        with TemporaryDirectory() as tmp:
+            for protocol, circuits in (("h3plus-queued-smoke", 16), ("h3plus-queued-full", 2000)):
+                with self.subTest(protocol=protocol):
+                    jobs, text = plan(tmp, protocol)
+                    self.assertEqual(list(jobs), ["prepare", "eqe-measure", "emerald-measure", "eqe-single-measure"])
+                    self.assertIn(f"--shadows {circuits} --shots 100 --defer-validation --one-step-trial", jobs["prepare"])
+                    self.assertNotIn("Propagation", text)
+                    self.assertIn("submitted before its first is collected", text)
+                    for arm in ("eqe", "emerald"):
+                        self.assertIn("--dependency=afterok:prepare --kill-on-invalid-dep=yes", jobs[arm + "-measure"])
+                    # The single job waits for the EQE1 batches alone, not for Emerald.
+                    self.assertIn("--dependency=afterok:eqe-measure --kill-on-invalid-dep=yes", jobs["eqe-single-measure"])
+                    self.assertIn("--eqe-single-batch", jobs["eqe-single-measure"])
+                    self.assertNotIn("--eqe-single-batch", jobs["eqe-measure"] + jobs["emerald-measure"])
+                    for stage in ("eqe-measure", "emerald-measure", "eqe-single-measure"):
+                        self.assertIn("--submit-first --waiting device --wait-seconds", jobs[stage])
+                    self.assertNotIn("--gres", jobs["emerald-measure"])
+                    self.assertIn("--gres=qpu:test:1", jobs["eqe-single-measure"])
+            # The paired protocols keep submitting one batch at a time and polling from the study.
+            jobs, _ = plan(tmp, "h3plus-smoke")
+            self.assertNotIn("--submit-first", "".join(jobs.values()))
+            self.assertNotIn("--waiting", "".join(jobs.values()))
+            jobs, text = plan(tmp, "h3plus-queued-smoke", STUDY_REHEARSAL="1")
+            self.assertEqual(list(jobs), ["prepare", "eqe-measure", "eqe-single-measure"])
+
     def test_production_layout_uses_the_fewest_nodes_for_the_fewest_waves(self):
         with TemporaryDirectory() as tmp:
             tools = quota_tools(tmp, 180)
@@ -213,6 +239,58 @@ class StudyDriverTests(unittest.TestCase):
             emerald_schedules(limits, {"EMERALD_MAX_SHOTS_PER_JOB": "9000"})
         with self.assertRaisesRegex(RuntimeError, "2000 circuits"):
             emerald_schedules(limits, {"EQE_MAX_CIRCUITS": "64"})
+
+    def test_pause_probe_tells_a_waiting_device_from_a_probe_that_cannot_run(self):
+        from mqt.core.qdmi import Job
+
+        from preflight_probe import pause
+
+        class Site:
+            name = staticmethod(lambda: "QB7")
+
+        class Device:
+            def __init__(self, clock, waits):
+                self.clock, self.waits, self.programs = clock, list(waits), []
+
+            sites = staticmethod(lambda: [Site])
+
+            def submit_job(self, programs, _format, num_shots):
+                device = self
+                device.programs.append((json.loads(programs[0]), num_shots))
+
+                class Sent:
+                    @staticmethod
+                    def wait(_timeout):
+                        device.clock[0] += device.waits.pop(0)
+                        return True
+
+                    check = staticmethod(lambda: Job.Status.DONE)
+                return Sent
+
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        for waits, code, words in (([4, 5, 6, 4], 0, "took 4.0, 5.0, 6.0, 4.0 s"), ([4, 5, 400, 4], 1, "waited more than 30 s")):
+            with self.subTest(waits=waits):
+                clock = [0.0]
+                device = Device(clock, waits)
+                text = io.StringIO()
+                with mock.patch("preflight_probe.time.monotonic", lambda: clock[0]), redirect_stdout(text):
+                    result = pause(device=device, sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+                self.assertEqual(result, code, text.getvalue())
+                self.assertIn(words, text.getvalue())
+                self.assertEqual(len(device.programs), 4)
+                self.assertEqual(device.programs[0], ({"name": "main", "instructions": [
+                    {"name": "measure", "locus": ["QB7"], "args": {"key": "c_1_0_0"}}]}, 10))
+
+        class Broken:
+            sites = staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("no session")))
+
+        text = io.StringIO()
+        with redirect_stdout(text):
+            self.assertEqual(pause(device=Broken), 2)
+        self.assertIn("was not tested for waits", text.getvalue())
 
     def test_terminated_batch_shell_records_the_status_of_its_payload(self):
         script = """set -euo pipefail

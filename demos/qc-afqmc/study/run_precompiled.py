@@ -116,11 +116,12 @@ class MeasurementCapture:
                 self._stream.flush()
 
 
-def write_json(path, value):
+def write_json(path, value, indent=2):
     """Show the file complete or not at all: the job can be killed at any instant."""
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    size = temporary.write_text(json.dumps(value, indent=indent, allow_nan=False) + "\n")
     temporary.replace(path)
+    return size
 
 
 def verify_aws_sdk_trace(path):
@@ -202,6 +203,49 @@ def poll_until_terminal(job, job_id, capture, timeout):
     raise TimeoutError(f"Job {job_id} has not finished; resume this run instead of resubmitting")
 
 
+def wait_until_terminal(job, job_id, capture, timeout):
+    """Let the driver wait in its own way, and repeat a failed wait as poll_until_terminal repeats a failed query."""
+    deadline = time.monotonic() + timeout
+    failing_since = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            with capture.call("job.wait()"):
+                finished = job.wait(max(1, int(remaining)))
+            if not finished:
+                break
+            with capture.call("job.check()"):
+                return job.check()
+        except Exception as error:  # noqa: BLE001 - every driver error here is a failed query, not a failed job
+            now = time.monotonic()
+            failing_since = now if failing_since is None else failing_since
+            capture.event("poll_error", job_id=job_id, error_type=type(error).__name__, error=str(error)[:500],
+                          failing_seconds=now - failing_since)
+            if now - failing_since > POLL_ERROR_TOLERANCE_SECONDS:
+                raise
+            with capture.call("time.sleep()"):
+                time.sleep(POLL_INTERVAL_SECONDS)
+    raise TimeoutError(f"Job {job_id} has not finished; resume this run instead of resubmitting")
+
+
+def counts_file(output, first):
+    """All histograms of the batch that starts at this circuit: one file, so one write on the shared file system."""
+    return output / f"raw-counts-batch-{first:04d}.json"
+
+
+def saved_counts(output, first, end):
+    """The histograms of a collected batch, or None. Runs before the batch files kept one file per circuit."""
+    path = counts_file(output, first)
+    if path.is_file():
+        saved = json.loads(path.read_text())
+        if saved.get("first_program") != first or len(saved.get("counts", ())) != end - first:
+            raise ValueError(f"{path.name} does not hold circuits {first} to {end - 1}")
+        return saved["counts"]
+    files = [output / f"raw-counts-{index:04d}.json" for index in range(first, end)]
+    if all(file.is_file() for file in files):
+        return [json.loads(file.read_text()) for file in files]
+    return None
+
+
 def read_counts(job, offset, capture, job_id):
     """Read one histogram, repeating a failed download of the finished job."""
     for attempt in range(1, RETRIEVAL_ATTEMPTS + 1):
@@ -238,6 +282,11 @@ def main():
     parser.add_argument("--depth-range", nargs=2, type=int, metavar=("MIN", "MAX"),
                         help="Select circuits by inclusive native gate depth before applying --limit")
     parser.add_argument("--wait-seconds", type=int, default=3600, help="Longest wait for one batch (default 3600)")
+    parser.add_argument("--submit-first", action="store_true",
+                        help="Submit every batch before collecting the first, so the device's queue holds them all")
+    parser.add_argument("--waiting", choices=("poll", "device"), default="poll",
+                        help="poll: one status query per second from here, the same on every device (default). "
+                             "device: the driver's own wait, and Braket's background result download")
     parser.add_argument("--resume", action="store_true",
                         help="Continue in an existing output directory: keep collected batches, re-attach to the "
                              "accepted job that was not collected, and submit only the remaining batches")
@@ -406,13 +455,17 @@ def main():
     else:
         os.environ.pop("QDMI_STUDY_WIRE_PROGRAMS", None)
     sdk_path = None
-    manual_poll = args.backend in {"eqe", "emerald"}
+    manual_poll = args.backend in {"eqe", "emerald"} and args.waiting == "poll"
     # The local simulator reads OpenQASM only. A rehearsal samples EQE1's IQM JSON payloads itself.
     offline = args.simulate and formats == {"IQM_JSON"}
     if args.backend == "emerald" and not args.simulate:
         os.environ["QDMI_STUDY_REQUIRE_PROGRAM_SET"] = "1"
-        os.environ["QDMI_STUDY_MANUAL_POLL"] = "1"
         os.environ["QDMI_STUDY_REQUIRE_VERBATIM"] = "1"
+        # Polling from here would run beside the driver's background polls and downloads, so it turns them off.
+        if manual_poll:
+            os.environ["QDMI_STUDY_MANUAL_POLL"] = "1"
+        else:
+            os.environ.pop("QDMI_STUDY_MANUAL_POLL", None)
     elif args.backend == "sv1":
         os.environ.pop("QDMI_STUDY_REQUIRE_VERBATIM", None)
         os.environ.pop("QDMI_STUDY_REQUIRE_PROGRAM_SET", None)
@@ -448,13 +501,15 @@ def main():
     compilation = manifest.get("compilation", "offline-precompiled")
     workload = dict(shadows=len(entries), shots=shots, batch_size=args.batch_size, timing_baseline=args.timing_baseline,
                     polling_policy="foreground-fixed-delay" if manual_poll else "device-wait",
+                    submission="all-first" if args.submit_first else "one-at-a-time",
                     poll_interval_seconds=POLL_INTERVAL_SECONDS if manual_poll else None,
                     depth_range=args.depth_range, native_depth_mean=sum(s["depth"] for s in sizes) / len(sizes),
                     compilation_target=target_id, execution_device=execution_id, native_trace=bool(os.getenv("QDMI_STUDY_TRACE")),
                     molecule=manifest["molecule"].get("molecule", "H2"), wait_seconds=args.wait_seconds,
                     resumed_attempt=len(list(args.output.glob("measure.resume-*.jsonl"))) + 1 if args.resume else 0,
                     manifest_sha256=manifest_hash, provider_revision=provider_revision, **plan_metadata)
-    accepted_jobs, counts = [], []
+    counts = []
+    receipts = {}  # batch position -> the receipt of its accepted job
     receipts_path = args.output / "accepted-jobs.jsonl"
 
     def expected_receipt(first, batch):
@@ -462,32 +517,41 @@ def main():
                 "circuits": [{"program_index": offset, "corpus_index": sizes[first+offset]["corpus_index"],
                               "payload_sha256": entry["sha256"]} for offset, entry in enumerate(batch)]}
 
+    def write_receipts():
+        """The whole list in batch order, as the audit reads it."""
+        temporary = receipts_path.with_name("accepted-jobs.jsonl.tmp")
+        temporary.write_text("".join(json.dumps(receipts[position]) + "\n" for position in sorted(receipts)))
+        temporary.replace(receipts_path)
+
+    positions = {first: position for position, (first, _) in enumerate(batches)}
+    for receipt in previous:
+        position = positions.get(receipt.get("first_program"))
+        expected = None if position is None else expected_receipt(batches[position][0], entries[slice(*batches[position])])
+        if expected is None or position in receipts or any(receipt.get(key) != value for key, value in expected.items()):
+            parser.error(f"{receipts_path} was written for a different batch schedule; it cannot be resumed with these options")
+        receipts[position] = receipt
     if cut_off_receipt is not None:
         # A receipt starts with the job ID. If that much was written, the job is found again; if not,
         # its batch is sent once more and the fragment stays on disk for whoever looks for the stray job.
+        # Batches are submitted in order, so the fragment belongs to the first batch without a receipt.
         (args.output / f"cut-off-receipt{attempt}.txt").write_text(cut_off_receipt + "\n")
         found = re.match(r'\{"job_id": "([^"\\]+)"', cut_off_receipt)
-        if found and len(previous) < len(batches):
-            first, end = batches[len(previous)]
-            previous.append({"job_id": found[1], **expected_receipt(first, entries[first:end]),
-                             "device": None, "slurm_job_id": None, "recovered_from_cut_off_receipt": True})
+        missing = [position for position in range(len(batches)) if position not in receipts]
+        if found and missing:
+            first, end = batches[missing[0]]
+            receipts[missing[0]] = {"job_id": found[1], **expected_receipt(first, entries[first:end]),
+                                    "device": None, "slurm_job_id": None, "recovered_from_cut_off_receipt": True}
         print(f"The last receipt in {receipts_path} was cut off; "
               + (f"job {found[1]} is collected again." if found else "its batch is sent again."), file=sys.stderr)
-        temporary = receipts_path.with_name("accepted-jobs.jsonl.tmp")
-        temporary.write_text("".join(json.dumps(item) + "\n" for item in previous))
-        temporary.replace(receipts_path)
-    for (first, end), receipt in zip(batches, previous):
-        if any(receipt.get(key) != value for key, value in expected_receipt(first, entries[first:end]).items()):
-            parser.error(f"{receipts_path} was written for a different batch schedule; it cannot be resumed with these options")
-    if len(previous) > len(batches):
-        parser.error(f"{receipts_path} lists more jobs than this schedule has batches")
+        write_receipts()
     signal.signal(signal.SIGTERM, terminate)
     capture = MeasurementCapture(args.output, workload, record_calls=not args.timing_baseline, suffix=attempt)
     try:
         started = time.monotonic()
         if cut_off_receipt is not None:
             capture.event("cut_off_receipt", fragment=cut_off_receipt[:200],
-                          recovered_job_id=previous[-1]["job_id"] if previous and previous[-1].get("recovered_from_cut_off_receipt") else None)
+                          recovered_job_id=next((receipt["job_id"] for receipt in receipts.values()
+                                                 if receipt.get("recovered_from_cut_off_receipt")), None))
         capture.event("device_open_start", execution_device=execution_id)
         session_options = {}
         if args.backend == "eqe" and not args.simulate:
@@ -547,85 +611,90 @@ def main():
         def wait_for(job, job_id, first):
             if manual_poll:
                 status, polls = poll_until_terminal(job, job_id, capture, args.wait_seconds)
-                capture.event("terminal_observed", first_program=first, job_id=job_id, status=status.name, poll_count=polls)
-                return status
-            with capture.call("job.wait()"):
-                finished = job.wait(args.wait_seconds)
-            if not finished:
-                raise TimeoutError(f"Job {job_id} has not finished; resume this run instead of resubmitting")
-            with capture.call("job.check()"):
-                return job.check()
+            else:
+                status, polls = wait_until_terminal(job, job_id, capture, args.wait_seconds), None
+            capture.event("terminal_observed", first_program=first, job_id=job_id, status=status.name, poll_count=polls)
+            return status
 
-        for position, (first, end) in enumerate(batches):
-            batch = entries[first:end]
-            programs = payloads[first:end]
-            receipt = previous[position] if position < len(previous) else None
-            raw_files = [args.output / f"raw-counts-{index:04d}.json" for index in range(first, end)]
-            saved = None
-            if receipt is not None and all(path.is_file() for path in raw_files):
+        open_jobs = {}  # batch position -> the handle of a job this process submitted and has not collected yet
+        cpu_start_ns = {}
+
+        def submit(position):
+            first, end = batches[position]
+            batch, programs = entries[first:end], payloads[first:end]
+            # Before each batch, outside the timed submission, so a slow batch can be set against the queue.
+            record_availability(first_program=first)
+            capture.event("submission_start", first_program=first, programs=len(batch),
+                          circuits=[dict(size, input_bytes=n) for size, n in
+                                    zip(sizes[first:first + len(batch)], payload_sizes[first:first + len(batch)], strict=True)],
+                          payload_sha256=[entry["sha256"] for entry in batch])
+            cpu_start_ns[position] = time.process_time_ns()
+            with capture.call("device.submit_job()"):
+                submit_start_ns = time.perf_counter_ns()
+                job = device.submit_job(programs, program_format, num_shots=shots,
+                                        seed=manifest["seed"] + first if args.simulate else None)
+                submit_end_ns = time.perf_counter_ns()
+            capture.event("submission_return", first_program=first, programs=len(batch),
+                          submit_start_ns=submit_start_ns, submit_end_ns=submit_end_ns)
+            # Braket returns a local handle before AWS acceptance; querying its ID can block.
+            with capture.call("job.id"):
+                job_id = job.id
+                id_return_ns = time.perf_counter_ns()
+            receipts[position] = {"job_id": job_id, **expected_receipt(first, batch),
+                                  "device": device_id, "slurm_job_id": os.getenv("SLURM_JOB_ID")}
+            if position == max(receipts):
+                with receipts_path.open("a") as stream:
+                    stream.write(json.dumps(receipts[position]) + "\n")
+            else:
+                # A batch sent again after its first job was given up: keep the file in batch order.
+                write_receipts()
+            capture.event("submission_accepted", first_program=first, programs=len(batch), job_id=job_id,
+                          id_return_ns=id_return_ns)
+            open_jobs[position] = job
+            if args.stop_after_accept == position:
+                raise SystemExit(75)
+
+        def collect(position):
+            first, end = batches[position]
+            batch, programs = entries[first:end], payloads[first:end]
+            receipt = receipts.get(position)
+            job = open_jobs.pop(position, None)
+            fresh = job is not None
+            status = None
+            if job is None and receipt is not None:
+                saved = None
                 try:
-                    saved = [json.loads(path.read_text()) for path in raw_files]
-                except json.JSONDecodeError as error:
+                    saved = saved_counts(args.output, first, end)
+                except ValueError as error:
                     # Not a complete batch after all: ask the provider for the job again.
                     capture.event("saved_counts_unreadable", first_program=first, job_id=receipt["job_id"], error=str(error)[:200])
-            if saved is not None:
-                for entry, raw in zip(batch, saved, strict=True):
-                    counts.append(decode_counts(raw, entry["result_layout"], shots, width))
-                accepted_jobs.append(receipt)
-                capture.event("batch_restored", first_program=first, programs=len(batch), job_id=receipt["job_id"])
-                continue
-            job = status = None
-            batch_cpu_start_ns = time.process_time_ns()
-            if receipt is not None:
+                if saved is not None:
+                    for entry, raw in zip(batch, saved, strict=True):
+                        counts.append(decode_counts(raw, entry["result_layout"], shots, width))
+                    capture.event("batch_restored", first_program=first, programs=len(batch), job_id=receipt["job_id"])
+                    return
                 # Accepted by an earlier attempt, never collected: ask the provider for it again.
                 job_id = receipt["job_id"]
+                cpu_start_ns[position] = time.process_time_ns()
                 capture.event("reattach_start", first_program=first, programs=len(batch), job_id=job_id)
                 with capture.call("device.retrieve_job_by_id()"):
                     job = device.retrieve_job_by_id(job_id)
-                accepted_jobs.append(receipt)
                 capture.event("collection_start", first_program=first, job_id=job_id, reattached=True)
                 status = wait_for(job, job_id, first)
                 if status != Job.Status.DONE:
                     # The provider gave this job up. Keep its receipt apart and send the batch once more.
-                    accepted_jobs.pop()
+                    del receipts[position]
                     with (args.output / "failed-jobs.jsonl").open("a") as stream:
                         stream.write(json.dumps({**receipt, "status": status.name}) + "\n")
-                    temporary = receipts_path.with_name("accepted-jobs.jsonl.tmp")
-                    temporary.write_text("".join(json.dumps(item) + "\n" for item in accepted_jobs))
-                    temporary.replace(receipts_path)
+                    write_receipts()
                     capture.event("reattached_job_failed", first_program=first, job_id=job_id, status=status.name)
-                    del job
-                    job = status = receipt = None
-                    previous = previous[:position]
+                    job = status = None
             if job is None:
-                # Before each batch, outside the timed submission, so a slow batch can be set against the queue.
-                record_availability(first_program=first)
-                capture.event("submission_start", first_program=first, programs=len(batch),
-                              circuits=[dict(size, input_bytes=n) for size, n in
-                                        zip(sizes[first:first + len(batch)], payload_sizes[first:first + len(batch)], strict=True)],
-                              payload_sha256=[entry["sha256"] for entry in batch])
-                batch_cpu_start_ns = time.process_time_ns()
-                with capture.call("device.submit_job()"):
-                    submit_start_ns = time.perf_counter_ns()
-                    job = device.submit_job(programs, program_format, num_shots=shots,
-                                            seed=manifest["seed"] + first if args.simulate else None)
-                    submit_end_ns = time.perf_counter_ns()
-                capture.event("submission_return", first_program=first, programs=len(batch),
-                              submit_start_ns=submit_start_ns, submit_end_ns=submit_end_ns)
-                # Braket returns a local handle before AWS acceptance; querying its ID can block.
-                with capture.call("job.id"):
-                    job_id = job.id
-                    id_return_ns = time.perf_counter_ns()
-                accepted_jobs.append({
-                    "job_id": job_id, **expected_receipt(first, batch),
-                    "device": device_id, "slurm_job_id": os.getenv("SLURM_JOB_ID"),
-                })
-                with receipts_path.open("a") as stream:
-                    stream.write(json.dumps(accepted_jobs[-1]) + "\n")
-                capture.event("submission_accepted", first_program=first, programs=len(batch), job_id=job_id,
-                              id_return_ns=id_return_ns)
-                if args.stop_after_accept == position:
-                    raise SystemExit(75)
+                submit(position)
+                job = open_jobs.pop(position)
+                fresh = True
+            job_id = receipts[position]["job_id"]
+            if status is None:
                 capture.event("collection_start", first_program=first, job_id=job_id)
                 status = wait_for(job, job_id, first)
             if status != Job.Status.DONE:
@@ -640,16 +709,17 @@ def main():
                         first_counts_ns = time.perf_counter_ns()
                     if offset == len(batch) - 1:
                         retrieval_end_ns = first_counts_ns if offset == 0 else time.perf_counter_ns()
-                        batch_cpu_ns = time.process_time_ns() - batch_cpu_start_ns
+                        batch_cpu_ns = time.process_time_ns() - cpu_start_ns[position]
                     raw_batch.append(raw)
             capture.event("batch_counts_received", first_program=first, job_id=job_id,
                           retrieval_start_ns=retrieval_start_ns, first_counts_ns=first_counts_ns, retrieval_end_ns=retrieval_end_ns,
                           submit_to_counts_process_cpu_ns=batch_cpu_ns)
             # Save every histogram before anything below can reject one of them.
-            for offset, raw in enumerate(raw_batch):
-                write_json(args.output / f"raw-counts-{first + offset:04d}.json", raw)
+            file = counts_file(args.output, first)
+            size = write_json(file, {"first_program": first, "job_id": job_id, "counts": raw_batch}, indent=None)
+            capture.event("batch_counts_saved", first_program=first, job_id=job_id, file=file.name, bytes=size)
             for offset, (entry, raw) in enumerate(zip(batch, raw_batch, strict=True)):
-                if not deferred_audit and receipt is None:
+                if not deferred_audit and fresh:
                     with capture.call("job.get_program()", program_index=offset):
                         retained = job.get_program(offset)
                     if retained != programs[offset]:
@@ -657,11 +727,20 @@ def main():
                 index = first + offset
                 counts.append(decode_counts(raw, entry["result_layout"], shots, width))
                 capture.event("program_collected", program=index, job_id=job_id,
-                              **({} if deferred_audit or receipt is not None else {"payload_verified": True}))
+                              **({"payload_verified": True} if not deferred_audit and fresh else {}))
             capture.event("collection_end", first_program=first, job_id=job_id)
             with capture.call("del job"):
                 del job
             print(f"Collected {len(counts)}/{len(entries)} circuits", flush=True)
+
+        if args.submit_first:
+            # Everything goes into the device's queue first. Collection then follows the order of submission.
+            for position in range(len(batches)):
+                if position not in receipts:
+                    submit(position)
+            capture.event("submission_phase_end", submitted=len(open_jobs), accepted=len(receipts))
+        for position in range(len(batches)):
+            collect(position)
 
         measurements = {
             "molecule": manifest["molecule"], "batch_size": args.batch_size,
@@ -673,14 +752,14 @@ def main():
                          "quantum_steps": args.steps, "classical_steps": args.steps},
             "output": counts, "Q_save": [manifest["Q_save"][s["corpus_index"]] for s in sizes], "device": device_id,
             "seed": manifest["seed"], "full": False, "smoke": False,
-            "qdmi_jobs": len(accepted_jobs), "elapsed_seconds": time.monotonic() - started,
+            "qdmi_jobs": len(receipts), "elapsed_seconds": time.monotonic() - started,
             "resumed_attempts": workload["resumed_attempt"],
         }
         write_json(args.output / "measurements.json", measurements)
         capture.event("measurement_end", counts_file="measurements.json")
     except BaseException as error:
         capture.event("measurement_failed", error_type=type(error).__name__, error=str(error)[:500],
-                      accepted_job_ids=[item["job_id"] for item in accepted_jobs])
+                      accepted_job_ids=[receipts[position]["job_id"] for position in sorted(receipts)])
         raise
     finally:
         capture.close()

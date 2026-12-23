@@ -80,6 +80,9 @@ class OfflineJob:
         return Job.Status.RUNNING if self._checks == 1 + (limit or 0) else Job.Status.DONE
 
     def wait(self, _timeout=0):
+        """Ask until the job has ended, as a driver's own wait does. An injected query failure leaves through here."""
+        while self.check() not in (Job.Status.DONE, Job.Status.FAILED, Job.Status.CANCELED):
+            pass
         return True
 
     def get_counts(self, program_index=0):

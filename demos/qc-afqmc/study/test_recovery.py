@@ -199,7 +199,10 @@ class RecoveryTests(unittest.TestCase):
             root, run = Path(tmp) / "corpus", Path(tmp) / "run"
             expected = corpus(root)
             measure(root, run, "--stop-after-accept", "1", expect=75)
-            self.assertEqual(sorted(p.name for p in run.glob("raw-counts-*")), ["raw-counts-0000.json", "raw-counts-0001.json"])
+            # One file per collected batch, not one per circuit.
+            self.assertEqual(sorted(p.name for p in run.glob("raw-counts-*")), ["raw-counts-batch-0000.json"])
+            saved = json.loads((run / "raw-counts-batch-0000.json").read_text())
+            self.assertEqual((saved["first_program"], saved["job_id"], len(saved["counts"])), (0, "offline-0000", 2))
             self.assertFalse((run / "measurements.json").exists())
             first = events(run / "measure.jsonl")
             self.assertEqual([row["error_type"] for row in first if row["event"] == "measurement_failed"], ["SystemExit"])
@@ -241,14 +244,116 @@ class RecoveryTests(unittest.TestCase):
             root, run = Path(tmp) / "corpus", Path(tmp) / "run"
             corpus(root, 6)
             measure(root, run, "--batch-size", "2", "--stop-after-accept", "1", expect=75)
-            intact = (run / "raw-counts-0001.json").read_text()
-            (run / "raw-counts-0001.json").write_text(intact[: len(intact) // 2])
+            intact = (run / "raw-counts-batch-0000.json").read_text()
+            (run / "raw-counts-batch-0000.json").write_text(intact[: len(intact) // 2])
             measure(root, run, "--batch-size", "2", "--resume")
-            self.assertEqual((run / "raw-counts-0001.json").read_text(), intact)
+            self.assertEqual((run / "raw-counts-batch-0000.json").read_text(), intact)
             names = [event["event"] for event in events(run / "measure.resume-1.jsonl")]
             self.assertIn("saved_counts_unreadable", names)
             self.assertEqual(names.count("reattach_start"), 2)
             self.assertEqual(len(events(run / "accepted-jobs.jsonl")), 3)
+
+    def test_batch_saved_by_an_earlier_version_is_restored_from_its_circuit_files(self):
+        with TemporaryDirectory() as tmp:
+            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
+            expected = corpus(root, 4)
+            measure(root, run, "--stop-after-accept", "1", expect=75)
+            batch = run / "raw-counts-batch-0000.json"
+            for index, raw in enumerate(json.loads(batch.read_text())["counts"]):
+                (run / f"raw-counts-{index:04d}.json").write_text(json.dumps(raw))
+            batch.unlink()
+            measure(root, run, "--resume")
+            self.assertEqual(names(run / "measure.resume-1.jsonl").count("batch_restored"), 1)
+            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
+
+    def test_every_batch_is_queued_before_the_first_is_collected(self):
+        with TemporaryDirectory() as tmp:
+            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
+            expected = corpus(root)
+            measure(root, run, "--submit-first", "--waiting", "device")
+            rows = events(run / "measure.jsonl")
+            order = [row["event"] for row in rows if row["event"] in (
+                "submission_accepted", "submission_phase_end", "collection_start", "collection_end")]
+            self.assertEqual(order, ["submission_accepted"] * 3 + ["submission_phase_end"] + ["collection_start", "collection_end"] * 3)
+            # Every record of the one-at-a-time run is still written for every batch, and the save has its own.
+            per_batch = ("device_availability", "submission_start", "submission_return", "submission_accepted", "collection_start",
+                         "terminal_observed", "batch_counts_received", "batch_counts_saved", "collection_end")
+            for name in per_batch:
+                self.assertEqual([row["first_program"] for row in rows if row["event"] == name and "first_program" in row],
+                                 [0, 2, 4], name)
+            start = next(row for row in rows if row["event"] == "measurement_start")
+            self.assertEqual((start["submission"], start["polling_policy"], start["poll_interval_seconds"]),
+                             ("all-first", "device-wait", None))
+            seen = names(run / "measure.jsonl")
+            self.assertEqual((seen.count("job.wait()"), seen.count("time.sleep()")), (3, 0))
+            self.assertEqual([row["poll_count"] for row in rows if row["event"] == "terminal_observed"], [None] * 3)
+            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
+            self.assertEqual([r["first_program"] for r in events(run / "accepted-jobs.jsonl")], [0, 2, 4])
+            sequential = Path(tmp) / "sequential"
+            measure(root, sequential)
+            start = next(row for row in events(sequential / "measure.jsonl") if row["event"] == "measurement_start")
+            self.assertEqual((start["submission"], start["polling_policy"]), ("one-at-a-time", "foreground-fixed-delay"))
+            self.assertNotIn("submission_phase_end", names(sequential / "measure.jsonl"))
+
+    def test_audit_covers_a_queued_run_without_propagation(self):
+        import audit
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus(root / "corpus")
+            for name, options in (("queued", ("--submit-first", "--waiting", "device")), ("one-at-a-time", ())):
+                with self.subTest(run=name):
+                    measure(root / "corpus", root / name, *options)
+                    ids = [row["job_id"] for row in events(root / name / "accepted-jobs.jsonl")]
+                    facts = {"backend": "eqe", "run": root / name, "pipeline": {"jobs": []}, "ids": ids, "total": 6,
+                             "result": json.loads((root / name / "measurements.json").read_text())}
+                    missing, checked = audit.timing_coverage(root, name, facts, None, True, False)
+                    self.assertEqual(missing, [])
+                    self.assertIn("saving the counts of every batch", checked)
+                    self.assertEqual("every batch queued before the first collection" in checked, name == "queued")
+                    self.assertNotIn("MPI ranks, nodes and collectives", checked)
+
+    def test_queued_run_stopped_between_submissions_finds_its_jobs_and_sends_the_rest(self):
+        with TemporaryDirectory() as tmp:
+            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
+            expected = corpus(root)
+            queued = ("--submit-first", "--waiting", "device")
+            measure(root, run, *queued, "--stop-after-accept", "1", expect=75)
+            # Two jobs are accepted and nothing is collected.
+            self.assertEqual(len(events(run / "accepted-jobs.jsonl")), 2)
+            self.assertFalse(list(run.glob("raw-counts-*")))
+            measure(root, run, *queued, "--resume")
+            second = events(run / "measure.resume-1.jsonl")
+            order = [(row["event"], row.get("first_program")) for row in second if row["event"] in (
+                "submission_accepted", "submission_phase_end", "reattach_start", "collection_end")]
+            self.assertEqual(order, [("submission_accepted", 4), ("submission_phase_end", None), ("reattach_start", 0),
+                                     ("collection_end", 0), ("reattach_start", 2), ("collection_end", 2), ("collection_end", 4)])
+            self.assertEqual([r["job_id"] for r in events(run / "accepted-jobs.jsonl")],
+                             ["offline-0000", "offline-0001", "offline-0002"])
+            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
+
+    def test_queued_job_given_up_by_the_provider_is_sent_again_and_keeps_the_receipts_in_batch_order(self):
+        with TemporaryDirectory() as tmp:
+            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
+            expected = corpus(root)
+            queued = ("--submit-first", "--waiting", "device")
+            failed = measure(root, run, *queued, faults="failed:1", expect=1)
+            self.assertIn("offline-0001 ended with status FAILED", failed.stderr)
+            self.assertEqual(len(events(run / "accepted-jobs.jsonl")), 3)
+            measure(root, run, *queued, "--resume", faults="failed:1")
+            self.assertEqual([(r["first_program"], r["job_id"]) for r in events(run / "accepted-jobs.jsonl")],
+                             [(0, "offline-0000"), (2, "offline-0003"), (4, "offline-0002")])
+            self.assertEqual([r["job_id"] for r in events(run / "failed-jobs.jsonl")], ["offline-0001"])
+            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
+
+    def test_failed_driver_wait_is_repeated(self):
+        with TemporaryDirectory() as tmp:
+            root, run = Path(tmp) / "corpus", Path(tmp) / "run"
+            expected = corpus(root, 2)
+            measure(root, run, "--waiting", "device", faults="check:0:2")
+            seen = names(run / "measure.jsonl")
+            self.assertEqual((seen.count("poll_error"), seen.count("job.wait()")), (2, 3))
+            self.assertEqual(json.loads((run / "measurements.json").read_text())["output"], [{bits: 20} for bits in expected])
 
     def test_attempt_that_recorded_nothing_can_start_again(self):
         with TemporaryDirectory() as tmp:

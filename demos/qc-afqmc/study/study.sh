@@ -16,6 +16,10 @@ Protocols:
   h3plus-recovery  8 H3+ circuits per device; the measurement is interrupted after its
                    second job is accepted and has to find that job again
   h2-eqe-full      2,000 H2 circuits on EQE1: batches of 100, then all in one job
+  h3plus-queued-smoke  16 H3+ circuits, measured as h3plus-queued-full measures
+  h3plus-queued-full   2,000 H3+ circuits, measurement only: on EQE1 and Emerald all 20
+                   batches of 100 are submitted before the first is collected, then
+                   EQE1 runs them once more as one job. The drivers wait in their own way.
   smoke            the control, both smoke protocols and the recovery drill, each in
                    its own subdirectory
 A smoke protocol runs the code of its full protocol with small numbers.
@@ -75,15 +79,28 @@ fi
 case "$protocol" in
     h3plus-control|h3plus-smoke|h3plus-full|h3plus-recovery) molecule=h3plus; aws_backend=emerald; arms=(eqe emerald) ;;
     h2-eqe-smoke|h2-eqe-full) molecule=h2; aws_backend=none; arms=(eqe eqe-single) ;;
+    h3plus-queued-smoke|h3plus-queued-full) molecule=h3plus; aws_backend=emerald; arms=(eqe emerald eqe-single); queued=1 ;;
     *) echo "Unknown protocol: $protocol" >&2; usage ;;
 esac
 scale=${protocol##*-}
+queued=${queued:-0}
+# The control and the recovery drill end with their measurements, and so does a queued
+# run: the propagation of the paired run already gives the classical part.
+propagation=1
+if [[ $scale == control || $scale == recovery || $queued == 1 ]]; then propagation=0; fi
+single=0
+if [[ " ${arms[*]} " == *' eqe-single '* ]]; then single=1; fi
 # The simulator behind the Emerald arm of a rehearsal keeps no job to find again.
-drill_arms() { if [[ $rehearsal == 1 && $scale == recovery ]]; then arms=(eqe); fi; }
+# Nor does it take more than one circuit per job, so a queued rehearsal runs on the EQE1 stand-in alone.
+drill_arms() {
+    if [[ $rehearsal == 1 && $scale == recovery ]]; then arms=(eqe); fi
+    if [[ $rehearsal == 1 && $queued == 1 ]]; then arms=(eqe eqe-single); fi
+}
 drill_arms
 if [[ $rehearsal == 1 && $scale != smoke && $scale != recovery ]]; then
     echo 'STUDY_REHEARSAL=1 supports the smoke protocols and the recovery drill only.' >&2; exit 2
 fi
+
 jobs="$pair/jobs.tsv"
 shots=100
 prep_cpus=1
@@ -154,6 +171,7 @@ measurement_args() {
         wait=$single_wait
         measurement+=(--eqe-single-batch)
     fi
+    if [[ $queued == 1 ]]; then measurement+=(--submit-first --waiting device); fi
     measurement+=(--wait-seconds "$wait")
     if [[ $rehearsal != 1 ]]; then
         measurement+=(--native-trace)
@@ -198,7 +216,7 @@ check_inputs() {
         if ((batch > EQE_MAX_CIRCUITS || batch * shots > EQE_MAX_SHOTS_PER_JOB || shots > EQE_MAX_SHOTS_PER_CIRCUIT)); then
             echo "A batch of $batch circuits at $shots shots exceeds the EQE1 limits you set." >&2; exit 1
         fi
-        if [[ $aws_backend == none ]] && ((circuits > EQE_MAX_CIRCUITS || circuits * shots > EQE_MAX_SHOTS_PER_JOB)); then
+        if [[ $single == 1 ]] && ((circuits > EQE_MAX_CIRCUITS || circuits * shots > EQE_MAX_SHOTS_PER_JOB)); then
             echo "The single EQE1 job of $circuits circuits at $shots shots exceeds the EQE1 limits you set." >&2; exit 1
         fi
     fi
@@ -232,7 +250,7 @@ cancel_chain() {
 if [[ $mode == plan || $mode == submit ]]; then
     if [[ $mode == plan ]]; then exec 3>&1; fi
     export_settings
-    if [[ $scale != control && $scale != recovery ]]; then walker_layout; fi
+    if [[ $propagation == 1 ]]; then walker_layout; fi
     if [[ $mode == submit ]]; then
         check_inputs
         if [[ -e $pair ]]; then
@@ -243,7 +261,7 @@ if [[ $mode == plan || $mode == submit ]]; then
         mkdir "$pair"
         printf '%s\n' "$protocol" > "$pair/protocol.txt"
         study_source_lock > "$STUDY_SOURCE_LOCK"
-        if [[ $scale != control && $scale != recovery ]]; then printf '%s\n' "$layout" > "$pair/walker-layout.txt"; fi
+        if [[ $propagation == 1 ]]; then printf '%s\n' "$layout" > "$pair/walker-layout.txt"; fi
         if [[ $scale == control ]]; then mkdir "$pair/control"; fi
         trap cancel_chain ERR
     else
@@ -251,8 +269,9 @@ if [[ $mode == plan || $mode == submit ]]; then
             "$STUDY_CORPUS" "$STUDY_BUILD_PLAN" "$STUDY_AWS_BACKEND" "$STUDY_MOLECULE" "$STUDY_REHEARSAL"
         if [[ $scale != control ]]; then
             printf '%s: %s batches of %s circuits, %s shots per circuit, per device.\n' "$protocol" "$((circuits / batch))" "$batch" "$shots"
-            if [[ $aws_backend == none ]]; then printf 'EQE1 replay: one batch of %s circuits.\n' "$circuits"; fi
-            if [[ $scale != recovery ]]; then printf 'Propagation: %s walkers, %s steps, %s\n' "$walkers" "$steps" "$layout"; fi
+            if [[ $single == 1 ]]; then printf 'EQE1 replay: one batch of %s circuits.\n' "$circuits"; fi
+            if [[ $queued == 1 ]]; then printf 'Every batch of an arm is submitted before its first is collected; the drivers wait in their own way.\n'; fi
+            if [[ $propagation == 1 ]]; then printf 'Propagation: %s walkers, %s steps, %s\n' "$walkers" "$steps" "$layout"; fi
         fi
     fi
 
@@ -271,7 +290,7 @@ if [[ $mode == plan || $mode == submit ]]; then
         backend=${arm%-single}
         # Each paired arm follows preparation. The single EQE1 job follows the EQE1 batches.
         after=$prep
-        if [[ $arm == eqe-single ]]; then after=$previous; fi
+        if [[ $arm == eqe-single ]]; then after=$measure_eqe; fi
         options=(--dependency="afterok:$after" --kill-on-invalid-dep=yes)
         if [[ $backend == eqe && $rehearsal != 1 ]]; then options+=("${gres[@]}"); fi
         if [[ $scale == control ]]; then
@@ -286,7 +305,7 @@ if [[ $mode == plan || $mode == submit ]]; then
         previous=$measure
         eval "measure_${arm//-/_}=\$measure"
     done
-    if [[ $scale != control && $scale != recovery ]]; then
+    if [[ $propagation == 1 ]]; then
         for arm in "${arms[@]}"; do
             eval "measure=\$measure_${arm//-/_}"
             dependency="afterok:$measure"
@@ -318,6 +337,7 @@ if [[ $mode == resume ]]; then
     # measurement, or its whole measurement because an earlier job never let it start.
     need=measure
     if [[ -s $pair/$resume_arm/measurements.json ]]; then
+        [[ $propagation == 1 ]] || { echo "$resume_arm has its measurements, and $protocol ends there: nothing is left to do." >&2; exit 0; }
         need=propagate
     elif [[ -f $pair/$resume_arm/measure.jsonl ]]; then
         need=resume
@@ -335,7 +355,7 @@ if [[ $mode == resume ]]; then
         echo "$resume_arm still has jobs in the queue ($active). Wait for them or scancel them first." >&2
         exit 1
     fi
-    echo "$resume_arm: submitting ${need/resume/the rest of the measurement} $([[ $need == propagate ]] || echo 'and propagation')" >&2
+    echo "$resume_arm: submitting ${need/resume/the rest of the measurement} $([[ $need == propagate || $propagation == 0 ]] || echo 'and propagation')" >&2
     export_settings
     check_inputs
     # The jobs compare the sources with the record of the first submission; find a difference now.
@@ -352,7 +372,7 @@ if [[ $mode == resume ]]; then
         printf '%s\n' "$lock" > "$STUDY_SOURCE_LOCK"
         echo "$resume_arm: propagating with another Orchestrator commit or site.env than the measurement used (see above); recorded in $STUDY_SOURCE_LOCK" >&2
     fi
-    walker_layout
+    if [[ $propagation == 1 ]]; then walker_layout; fi
     backend=${resume_arm%-single}
     options=()
     if [[ $backend == eqe && $rehearsal != 1 ]]; then options=(--gres="${STUDY_EQE_GRES:?}"); fi
@@ -366,8 +386,10 @@ if [[ $mode == resume ]]; then
         submitted+=("$measure")
         dependency=(--dependency="afterok:$measure" --kill-on-invalid-dep=yes)
     fi
-    submit "$resume_arm-propagate" ${dependency[@]+"${dependency[@]}"} "${walker_args[@]}" \
-        "$code/propagate.sbatch" "$study" "$pair/$resume_arm" >/dev/null
+    if [[ $propagation == 1 ]]; then
+        submit "$resume_arm-propagate" ${dependency[@]+"${dependency[@]}"} "${walker_args[@]}" \
+            "$code/propagate.sbatch" "$study" "$pair/$resume_arm" >/dev/null
+    fi
     trap - ERR
     exit 0
 fi
@@ -417,6 +439,10 @@ done
 if ((${#complete[@]} == 0)); then exit 1; fi
 if [[ $scale == recovery ]]; then
     :   # two measurement processes per arm: their records are read from the event files directly
+elif [[ $queued == 1 ]]; then
+    # The event browser draws one batch after the other. Batches that wait in the queue together
+    # overlap, and it would assign their driver calls to the wrong batch.
+    echo 'No event browser for a queued run; its records are in ARM/measure.jsonl and ARM/native.jsonl.' >&2
 elif ((${#complete[@]} == ${#arms[@]})); then
     timed timeline python "$code/plot_timings.py" "$pair/${arms[1]}" --compare-with "$pair/eqe" -o "$pair/event-browser.html" || status=1
 else

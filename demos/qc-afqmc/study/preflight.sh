@@ -191,7 +191,7 @@ job() {
     done
     for _ in 1 2 3 4 5 6; do if grep -q '^batch_exit' "$events" 2> /dev/null; then break; fi; sleep 5; done
     # -a: a stray NUL byte from a launcher makes grep treat the log as binary and print nothing.
-    lines=$(grep -ah '^preflight-job\|^imports:\|^cores:\|^device \|^mpi:\|^network:' "$log" 2> /dev/null | tr -d '\0' | tr '\n' ';')
+    lines=$(grep -ah '^preflight-job\|^imports:\|^cores:\|^device \|^pause:\|^mpi:\|^network:' "$log" 2> /dev/null | tr -d '\0' | tr '\n' ';')
     cat "$log" >> "$detail" 2> /dev/null
     if ! grep -q '^batch_exit' "$events" 2> /dev/null; then echo "job $id left no exit mark; see $log. $lines"; return 1; fi
     if [[ $(awk -F '\t' '$1 == "batch_exit" {print $4}' "$events") != 0 ]]; then echo "job $id failed; see $log. $lines"; return 1; fi

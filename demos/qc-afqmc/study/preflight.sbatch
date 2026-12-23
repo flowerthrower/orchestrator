@@ -9,7 +9,8 @@
 #SBATCH --no-requeue
 #SBATCH --output=logs/%x-%j.out
 # Test jobs of study.sh preflight. They start the stages' own launch lines with a probe
-# instead of the payload and submit nothing to a quantum device.
+# instead of the payload and submit nothing to a quantum device, unless
+# STUDY_PREFLIGHT_EQE_JOBS=1 asks for four one-circuit jobs that show whether EQE1 waits between jobs.
 #   qpu: next to EQE1, as preparation and measurement run
 #   mpi: on several nodes, as propagation runs. If the nodes fail together, each is tried
 #        with the first one, to name the node to keep out (STUDY_EXCLUDE_NODES).
@@ -80,6 +81,7 @@ reach() {
 if [[ ${STUDY_REHEARSAL:-0} != 1 ]]; then
     step "network ${IQM_SERVER_URL:-EQE1}" reach "${IQM_SERVER_URL:?}"
     step 'device eqe' "${launch[@]}" device eqe
+    if [[ ${STUDY_PREFLIGHT_EQE_JOBS:-0} == 1 ]]; then step 'EQE1 serves jobs without waits' "${launch[@]}" pause; fi
     if [[ ${STUDY_PREFLIGHT_EMERALD:-1} == 1 ]]; then
         export AWS_REGION="${STUDY_EMERALD_REGION:?}"
         for service in braket s3 sts; do

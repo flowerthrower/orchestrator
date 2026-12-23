@@ -71,7 +71,9 @@ def recovery_checks(facts, rehearsal):
             reattached == ids[1:] and "submission_start" not in names
             and any(row.get("name") == "device.retrieve_job_by_id()" for row in second)),
         "every histogram arrived once": (
-            all((run / f"raw-counts-{index:04d}.json").is_file() for index in range(total))
+            (all((run / f"raw-counts-batch-{row['first_program']:04d}.json").is_file()
+                 for row in first + second if row["event"] == "submission_accepted")
+             or all((run / f"raw-counts-{index:04d}.json").is_file() for index in range(total)))
             and facts["result"].get("resumed_attempts") == 1 and "measurement_end" in names),
     }
     if not rehearsal:
@@ -87,19 +89,16 @@ def timing_coverage(pair, arm, facts, layout, rehearsal, wire):
     """Name every timing source the evaluation relies on and that this run did not produce.
 
     A smoke run also captures the programs as sent and compares them with the corpus (wire).
+    A run without propagation has no layout and no walker timings to check.
     """
     backend, run, pipeline, ids, total = (facts[key] for key in ("backend", "run", "pipeline", "ids", "total"))
-    summary, result = facts["summary"], facts["result"]
+    summary, result = facts.get("summary"), facts["result"]
     corpus = pair / "corpus"
     measure_events = list(read_records(run / "measure.jsonl"))
     labels = {row.get("name", row["event"]) for row in measure_events}
     counts = [row["program_index"] for row in measure_events if row.get("name") == "job.get_counts()"]
     sizes = [receipt_size for receipt_size in
              (len(json.loads(line)["circuits"]) for line in (run / "accepted-jobs.jsonl").read_text().splitlines())]
-    ranks = json.loads((run / summary["walker_timing_file"]).read_text())
-    collectives = {call["name"] for rank in ranks for call in rank.get("collectives", [])}
-    samples = [sample for rank in ranks for sample in rank["samples"]]
-    walkers = result["workload"]["walkers"]
     logs = pair.parent
     while not (logs / "logs").is_dir() and logs != logs.parent:
         logs = logs.parent
@@ -120,18 +119,36 @@ def timing_coverage(pair, arm, facts, layout, rehearsal, wire):
             "collection_end", "measurement_end"} <= labels,
         "individual histogram timings": counts == [i for size in sizes for i in range(size)] and any(
             "first_counts_ns" in row and "retrieval_end_ns" in row for row in measure_events),
-        "MPI ranks, nodes and collectives": (
-            len(ranks) == layout["ntasks"] and len({rank["host"] for rank in ranks}) == layout["nodes"]
-            and collectives == {"comm.bcast()", "comm.gather()"}),
-        "one timing per walker and ensemble": (
-            sorted((s["ensemble"], s["walker_id"]) for s in samples)
-            == sorted((ensemble, i) for ensemble in ("classical", "shadow") for i in range(walkers))),
-        "rank-zero phases": {"load_shadows_chemistry_and_trials", "propagation_call_including_collectives",
-                             "validation_reduction_and_save_arrays"} <= summary.get("rank_zero_elapsed_ns", {}).keys(),
     }
+    if summary is not None:
+        ranks = json.loads((run / summary["walker_timing_file"]).read_text())
+        collectives = {call["name"] for rank in ranks for call in rank.get("collectives", [])}
+        samples = [sample for rank in ranks for sample in rank["samples"]]
+        walkers = result["workload"]["walkers"]
+        checks.update({
+            "MPI ranks, nodes and collectives": (
+                len(ranks) == layout["ntasks"] and len({rank["host"] for rank in ranks}) == layout["nodes"]
+                and collectives == {"comm.bcast()", "comm.gather()"}),
+            "one timing per walker and ensemble": (
+                sorted((s["ensemble"], s["walker_id"]) for s in samples)
+                == sorted((ensemble, i) for ensemble in ("classical", "shadow") for i in range(walkers))),
+            "rank-zero phases": {"load_shadows_chemistry_and_trials", "propagation_call_including_collectives",
+                                 "validation_reduction_and_save_arrays"} <= summary.get("rank_zero_elapsed_ns", {}).keys(),
+        })
     sent = {row["first_program"] for row in measure_events if row["event"] == "submission_start"}
     checks["device state before every batch"] = sent <= {
         row.get("first_program") for row in measure_events if row["event"] == "device_availability"}
+    if any(run.glob("raw-counts-batch-*.json")):
+        # Runs with one count file per batch time that write apart from the download.
+        checks["saving the counts of every batch"] = sent == {
+            row["first_program"] for row in measure_events if row["event"] == "batch_counts_saved"}
+    started = next(row for row in measure_events if row["event"] == "measurement_start")
+    if started.get("submission") == "all-first":
+        accepted = [row["monotonic_ns"] for row in measure_events if row["event"] == "submission_accepted"]
+        collecting = [row["monotonic_ns"] for row in measure_events if row["event"] == "collection_start"]
+        checks["every batch queued before the first collection"] = (
+            len(accepted) == len(sizes) and bool(collecting) and max(accepted) < min(collecting)
+            and any(row["event"] == "submission_phase_end" for row in measure_events))
     if not rehearsal:
         compiler = corpus / "compile" / backend
         compile_events = list(read_records(compiler / "compile.jsonl"))
@@ -176,17 +193,19 @@ def main():
     manifest = json.loads(manifest_bytes)
     manifest_hash = sha256(manifest_bytes).hexdigest()
     layout = None
-    if not recovery:
+    # The paired protocols propagate and record their layout at submission; the others end with the measurement.
+    propagated = (pair / "walker-layout.txt").is_file()
+    if propagated:
         layout = dict(flag.lstrip("-").split("=") for flag in (pair / "walker-layout.txt").read_text().split())
         layout = {"nodes": int(layout["nodes"]), "ntasks": int(layout["ntasks"])}
     report = {"protocol": protocol, "rehearsal": rehearsal, "manifest_sha256": manifest_hash, "arms": {}}
     failed = False
     for arm in args.arms:
         try:
-            facts = audit_arm(pair, arm, manifest, manifest_hash, plan, plan["shots_per_circuit"], not recovery)
+            facts = audit_arm(pair, arm, manifest, manifest_hash, plan, plan["shots_per_circuit"], propagated)
             entry = {"circuits": facts["total"], "shots": plan["shots_per_circuit"] * facts["total"],
                      "provider_jobs": facts["ids"], "resumed_attempts": facts["result"].get("resumed_attempts", 0)}
-            if not recovery:
+            if propagated:
                 entry.update({key: facts["summary"][key] for key in
                               ("final_quantum_energy", "final_classical_energy", "fci_energy", "hartree_fock_energy")})
             if recovery:
