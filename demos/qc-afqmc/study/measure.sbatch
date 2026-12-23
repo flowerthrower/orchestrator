@@ -29,7 +29,7 @@ if [[ ${1:-} == --trace-control ]]; then
     out=${3:?Pass a fresh control directory}
     shift 3
     if [[ $# != 0 && ( $# != 2 || $1 != --shots ) ]]; then
-        echo 'Only --shots N may be overridden for the singleton control.' >&2; exit 2
+        echo 'Only --shots N may be overridden for the control.' >&2; exit 2
     fi
     case "$backend" in
         eqe) modes=(baseline traced) ;;
@@ -53,7 +53,7 @@ if [[ ${1:-} == --trace-control ]]; then
         for mode in "${order[@]}"; do
             flag=--timing-baseline
             if [[ $mode == traced ]]; then flag=--native-trace; fi
-            study_stage_command --label "$mode" "${runner[@]}" --backend "$backend" --limit 1 --batch-size 1 \
+            study_stage_command --label "$mode" "${runner[@]}" --backend "$backend" --limit 2 --batch-size 2 \
                 --wait-seconds "${STUDY_CONTROL_WAIT_SECONDS:-10800}" --output "$dir/$mode" "$flag" "$@"
         done
     done

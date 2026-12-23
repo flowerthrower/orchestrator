@@ -9,7 +9,7 @@ Usage: study.sh preflight
        study.sh {plan|submit|report} runs/NAME PROTOCOL
        study.sh resume runs/NAME PROTOCOL ARM
 Protocols:
-  h3plus-control   one H3+ circuit, ten times traced and ten times untraced, on EQE1 and Emerald
+  h3plus-control   two H3+ circuits in one job, ten times traced and ten times untraced, on EQE1 and Emerald
   h3plus-smoke     16 H3+ circuits in batches of 4 on EQE1 and Emerald
   h3plus-full      2,000 H3+ circuits in batches of 100 on EQE1 and Emerald
   h2-eqe-smoke     16 H2 circuits on EQE1: batches of 4, then all in one job
@@ -129,7 +129,7 @@ case "$scale" in
         ;;
     control)
         # Ten traced and ten untraced jobs per device, one after the other, each behind the device's queue.
-        circuits=1; batch=1; walkers=0; steps=0
+        circuits=2; batch=2; walkers=0; steps=0
         prep_time=00:30:00
         measure_time=1-00:00:00
         ;;

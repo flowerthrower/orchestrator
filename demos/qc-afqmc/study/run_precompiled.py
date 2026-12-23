@@ -459,11 +459,10 @@ def main():
     # The local simulator reads OpenQASM only. A rehearsal samples EQE1's IQM JSON payloads itself.
     offline = args.simulate and formats == {"IQM_JSON"}
     if args.backend == "emerald" and not args.simulate:
-        os.environ["QDMI_STUDY_REQUIRE_PROGRAM_SET"] = "1"
+        # Never Braket's compiler: the driver refuses a program it would not send verbatim.
         os.environ["QDMI_STUDY_REQUIRE_VERBATIM"] = "1"
     elif args.backend == "sv1":
         os.environ.pop("QDMI_STUDY_REQUIRE_VERBATIM", None)
-        os.environ.pop("QDMI_STUDY_REQUIRE_PROGRAM_SET", None)
     if args.timing_baseline:
         os.environ.pop("QDMI_STUDY_TRACE", None)
         os.environ.pop("QDMI_STUDY_AWS_SDK_TRACE", None)

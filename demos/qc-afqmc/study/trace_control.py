@@ -1,4 +1,4 @@
-"""Compare traced and baseline preparation or submission of the same singleton circuit."""
+"""Compare traced and baseline preparation or submission of the same two circuits."""
 
 import argparse
 import json
@@ -12,20 +12,27 @@ from time import perf_counter_ns
 
 from plot_timings import read_records
 
+# Two circuits, so that a control job is a batch like every job of a measurement: Braket takes
+# a single circuit as a task of another kind. Controls from before 2026-12-23 hold one circuit.
+CIRCUITS = 2
+
 
 def observation(run, device, traced):
     events = {row["event"]: row for row in read_records(run / "measure.jsonl")}
     receipt, = read_records(run / "accepted-jobs.jsonl")
-    circuit, = receipt["circuits"]
+    circuits = receipt["circuits"]
     stage, workload = events["stage_start"], events["measurement_start"]
     counts = json.loads((run / "measurements.json").read_text())
-    histogram, = counts["output"]
-    if ("measurement_end" not in events or workload["shadows"] != 1 or workload["batch_size"] != 1
+    histograms = counts["output"]
+    if ("measurement_end" not in events or len(circuits) not in {1, CIRCUITS}
+            or workload["shadows"] != len(circuits) or workload["batch_size"] != len(circuits)
             or workload["timing_baseline"] != (not traced) or workload["native_trace"] != traced
             or receipt["device"] != device or workload["execution_device"] != device
-            or circuit["corpus_index"] != 0 or sum(histogram.values()) != workload["shots"]
+            or [circuit["corpus_index"] for circuit in circuits] != list(range(len(circuits)))
+            or len(histograms) != len(circuits)
+            or any(sum(histogram.values()) != workload["shots"] for histogram in histograms)
             or not stage["slurm_job_id"]):
-        raise ValueError(f"{run}: expected a completed singleton control on {device}")
+        raise ValueError(f"{run}: expected a completed control job of {CIRCUITS} circuits on {device}")
     traces = ["native.jsonl"] + (["aws-sdk.jsonl"] if device.startswith("amazon.braket.") else [])
     for filename in traces:
         path = run / filename
@@ -45,7 +52,8 @@ def observation(run, device, traced):
     }
     return {
         "device": device, "hostname": stage["hostname"], "slurm_job_id": stage["slurm_job_id"],
-        "manifest_sha256": receipt["manifest_sha256"], "payload_sha256": circuit["payload_sha256"],
+        "manifest_sha256": receipt["manifest_sha256"],
+        "payload_sha256": [circuit["payload_sha256"] for circuit in circuits],
         "shots": workload["shots"], "provider_revision": workload["provider_revision"],
         "poll_interval_seconds": workload["poll_interval_seconds"], "polling_policy": workload["polling_policy"],
     }, {
@@ -61,8 +69,8 @@ def preparation_control(corpus, arguments):
     parser.add_argument("--molecule")
     parser.add_argument("--aws-backend")
     args, _ = parser.parse_known_args(arguments)
-    if not (args.shadows == 1 and args.live_qdmi and args.molecule == "h3plus" and args.aws_backend == "emerald"):
-        raise ValueError("Preparation control requires one H3+ shadow on live EQE and Emerald targets.")
+    if not (args.shadows == CIRCUITS and args.live_qdmi and args.molecule == "h3plus" and args.aws_backend == "emerald"):
+        raise ValueError(f"Preparation control requires {CIRCUITS} H3+ shadows on live EQE and Emerald targets.")
     dest = corpus.parent / "control" / "preparation.json"
     result = {"observations_per_mode": 1, "order": ["traced", "baseline"],
               "hostname": socket.gethostname(), "slurm_job_id": os.getenv("SLURM_JOB_ID"),
@@ -81,8 +89,8 @@ def preparation_control(corpus, arguments):
             if status:
                 raise RuntimeError(f"{mode} preparation exited with {status}")
             manifest = json.loads((directory / "manifest.json").read_text())
-            if manifest["shadows"] != 1 or any(len(entries) != 1 for entries in manifest["artifacts"].values()):
-                raise ValueError(f"{mode} preparation requires one compiled shadow per target")
+            if manifest["shadows"] != CIRCUITS or any(len(entries) != CIRCUITS for entries in manifest["artifacts"].values()):
+                raise ValueError(f"{mode} preparation requires {CIRCUITS} compiled shadows per target")
             manifests[mode] = manifest
             result[mode]["calibration_ids"] = {k: v["calibration_id"] for k, v in manifest["devices"].items()}
             for label, files in (("shared", ["compile.jsonl"]), ("eqe", ["compile.jsonl", "native.jsonl"]),
@@ -100,10 +108,11 @@ def preparation_control(corpus, arguments):
             for key in ("device_id", "mapping", "mapping_names"):
                 if traced["devices"][label][key] != baseline["devices"][label][key]:
                     raise ValueError(f"Traced and baseline {label} preparation differ at {key}")
-            payload = traced["artifacts"][label][0]["file"]
-            if (corpus / payload).read_bytes() != (baseline_dir / payload).read_bytes():
-                raise ValueError(f"Traced and baseline payload bytes differ for {label}")
-        result["payload_sha256"] = {arm: entries[0]["sha256"] for arm, entries in traced["artifacts"].items()}
+            for artifact in traced["artifacts"][label]:
+                if (corpus / artifact["file"]).read_bytes() != (baseline_dir / artifact["file"]).read_bytes():
+                    raise ValueError(f"Traced and baseline payload bytes differ for {label}")
+        result["payload_sha256"] = {arm: [entry["sha256"] for entry in entries]
+                                    for arm, entries in traced["artifacts"].items()}
         result["calibration_ids_changed"] = result["traced"]["calibration_ids"] != result["baseline"]["calibration_ids"]
         result["traced_minus_baseline_ms"] = result["traced"]["elapsed_ms"] - result["baseline"]["elapsed_ms"]
     except Exception as error:
@@ -121,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Contains eqe/ and emerald/, each with traced/ and baseline/")
     root = parser.parse_args().directory
-    result = {"interpretation": "Each repetition is one traced and one baseline job on the same circuit; which runs first "
+    result = {"interpretation": "Each repetition is one traced and one baseline job on the same circuits; which runs first "
                                 "alternates. A single difference includes provider queue, transport and execution "
                                 "variability, so read the median and the range over the repetitions."}
     prep = root / "preparation.json"
@@ -165,7 +174,7 @@ def main():
                                     "traced_minus_baseline": spread([row["traced_minus_baseline_ms"][metric] for row in rows])}
                            for metric in rows[0]["traced"]["metrics"]}}
     if any(result["eqe"]["workload"][k] != result["emerald"]["workload"][k] for k in ("manifest_sha256", "shots")):
-        raise ValueError("Both devices must use circuit zero of the same corpus at the same shot count")
+        raise ValueError("Both devices must use the first circuits of the same corpus at the same shot count")
     for arm in ("eqe", "emerald"):
         pair = root / arm
         # The browser shows one pair side by side: the first repetition that finished.

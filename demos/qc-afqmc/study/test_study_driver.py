@@ -203,6 +203,14 @@ class StudyDriverTests(unittest.TestCase):
             self.assertEqual([str(path.relative_to(tmp)) for path in arms(Path(tmp))],
                              ["h3plus-control/control/emerald/01/traced", "h3plus-smoke/emerald"])
 
+    def test_control_job_holds_two_circuits(self):
+        # One circuit would reach Braket as a task of another kind than the batches of a measurement.
+        with TemporaryDirectory() as tmp:
+            jobs, _ = plan(tmp, "h3plus-control")
+            self.assertEqual(list(jobs), ["prepare", "eqe-control", "emerald-control"])
+            self.assertIn("--shadows 2 --shots 100", jobs["prepare"])
+        self.assertIn("--limit 2 --batch-size 2", (STUDY / "measure.sbatch").read_text())
+
     def test_rehearsal_and_recovery_drill(self):
         with TemporaryDirectory() as tmp:
             jobs, text = plan(tmp, "h3plus-recovery")

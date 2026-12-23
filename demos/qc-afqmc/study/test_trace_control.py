@@ -39,7 +39,7 @@ class TraceControlTests(unittest.TestCase):
             (root / "control").mkdir()
             with patch("trace_control.subprocess.run", return_value=CompletedProcess([], 17)) as child:
                 with self.assertRaisesRegex(RuntimeError, "traced preparation exited with 17"):
-                    preparation_control(root / "corpus", ["--shadows", "1", "--live-qdmi",
+                    preparation_control(root / "corpus", ["--shadows", "2", "--live-qdmi",
                                         "--molecule", "h3plus", "--aws-backend", "emerald"])
             child.assert_called_once()
             summary = json.loads((root / "control/preparation.json").read_text())
@@ -110,10 +110,10 @@ class TraceControlTests(unittest.TestCase):
             mark("stage_start", 0, hostname="wolpy", slurm_job_id="11")
             mark("device_open_start", 1, execution_device=device)
             mark("device_open_end", 2)
-            mark("measurement_start", 3, execution_device=device, shadows=1, batch_size=1, shots=1,
+            mark("measurement_start", 3, execution_device=device, shadows=2, batch_size=2, shots=1,
                  timing_baseline=not traced, native_trace=traced, provider_revision="test", poll_interval_seconds=1,
                  polling_policy="foreground-fixed-delay", manifest_sha256="test")
-            mark("submission_start", 4, first_program=0, programs=1)
+            mark("submission_start", 4, first_program=0, programs=2)
             begin = (start + 9) * 10**6
             mark("submission_return", 12, first_program=0, submit_start_ns=begin, submit_end_ns=begin + submit_ms * 10**6)
             mark("submission_accepted", 14, first_program=0, job_id=f"job-{number}", id_return_ns=begin + 4 * 10**6)
@@ -127,8 +127,8 @@ class TraceControlTests(unittest.TestCase):
             (path / "measure.jsonl").write_text("\n".join(map(json.dumps, rows)))
             (path / "accepted-jobs.jsonl").write_text(json.dumps(dict(
                 device=device, manifest_sha256="test", job_id=f"job-{number}",
-                circuits=[dict(corpus_index=0, payload_sha256="payload")])))
-            (path / "measurements.json").write_text('{"output":[{"100000":1}]}')
+                circuits=[dict(corpus_index=index, payload_sha256=f"payload-{index}") for index in range(2)])))
+            (path / "measurements.json").write_text('{"output":[{"100000":1},{"000001":1}]}')
             if traced:
                 for name in ["native.jsonl"] + (["aws-sdk.jsonl"] if device.startswith("amazon.") else []):
                     (path / name).write_text('{"event": "session_init", "start_ns": 1}\n')
