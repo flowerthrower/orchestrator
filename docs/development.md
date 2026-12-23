@@ -16,14 +16,14 @@ to build or publish.
 uv sync --locked --only-group dev
 uv tool install prek
 prek install
-uvx nox -s lint tests docs
+uvx nox --non-interactive -s lint tests docs
 ```
 
 Modern nox reads its inline script metadata itself. Standalone administration
 scripts also use PEP 723. The default development groups contain only tooling;
 they do not pull in MPI or the chemistry stack. For local application work, use
-`uv sync --locked --package qc-afqmc`. Full integration uses the source-built
-components inside the deployment image.
+`uv sync --locked --package qc-afqmc` to install the demo's `runtime` group.
+Full integration uses the source-built components inside the deployment image.
 
 Spack owns the native component graph in `deploy/spack`: Slurm, Core, the QDMI
 providers, and the AWS SDK clients they link. Spack discovers the image
@@ -46,11 +46,10 @@ source-built Core inside an allocation.
 
 Pre-commit uses prek and the same families of checks as MQT Core: Ruff with all
 rules enabled, Python project formatting and schema checks, typos, ShellCheck,
-Prettier, rumdl, license headers, workflow schemas, and zizmor. The official ty
-hook checks host tools and tests in the development environment; deployed
-application behavior is covered by integration tests. Keep narrowly justified
-Ruff exceptions beside the affected contract. Address every zizmor diagnostic;
-never use `pull_request_target`.
+Prettier, rumdl, license headers, workflow schemas, and zizmor. The ty hook
+checks host tools and tests. The integration suite checks the deployed
+application. Keep narrowly justified Ruff exceptions beside the affected
+contract. Address every zizmor diagnostic; never use `pull_request_target`.
 
 ```bash
 uvx nox -s integration
@@ -80,6 +79,12 @@ required license notices. Keep `AGENTS.md` in step with repository decisions.
 Shared template synchronization is currently disabled; the MQT-style files are
 maintained locally until a deployment-oriented template profile fits them.
 
-Release drafting prepares notes without publishing. See [AI usage](ai_usage.md)
-for contribution guidelines. DDSIM runs do not qualify remote providers or a
-multi-user site.
+See [AI usage](ai_usage.md) for contribution guidelines. DDSIM runs do not
+qualify remote providers or a multi-user site.
+
+## Releasing a New Version
+
+Prepare the changelog for the release and merge it into `main`. Run the
+`Release 🚀` workflow from `main` with the release version in `X.Y.Z` form.
+After the `release` environment is approved, the workflow creates the tag and
+publishes the GitHub release.

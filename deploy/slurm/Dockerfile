@@ -43,9 +43,9 @@ RUN git init -q /opt/spack \
     && git -C /opt/spack checkout -q FETCH_HEAD
 ENV PATH=/opt/spack/bin:$PATH SPACK_USER_CONFIG_PATH=/opt/spack-config
 RUN mkdir -p /tmp/setup-mlir \
-    && curl -fLsS https://github.com/munich-quantum-software/setup-mlir/archive/246aa0c70414109aa55fa19a5370739519833512.tar.gz \
+    && curl -fLsS https://github.com/munich-quantum-software/setup-mlir/archive/5b120b8f6731c52c56f4aec985ff1aee99f4ee3c.tar.gz \
         | tar -xz -C /tmp/setup-mlir --strip-components=1 \
-    && bash /tmp/setup-mlir/installation/setup-mlir.sh -v 23.1.4 -p /opt/llvm -a OFF \
+    && bash /tmp/setup-mlir/installation/setup-mlir.sh -v 23.1.8 -p /opt/llvm -a OFF \
     && rm -rf /tmp/setup-mlir
 COPY --from=orchestrator pyproject.toml uv.lock /opt/build-workspace/
 COPY --from=orchestrator demos/qc-afqmc/pyproject.toml /opt/build-workspace/demos/qc-afqmc/pyproject.toml
@@ -74,8 +74,8 @@ COPY --from=native /opt/mqsc-environment /opt/mqsc-environment
 COPY --from=orchestrator pyproject.toml uv.lock /opt/workspace/
 COPY --from=orchestrator demos/qc-afqmc/pyproject.toml /opt/workspace/demos/qc-afqmc/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
-    UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --project /opt/workspace --frozen --all-packages --no-dev \
-        --no-install-package mqt-core
+    UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --project /opt/workspace --frozen \
+        --package qc-afqmc --only-group runtime --no-install-package mqt-core
 
 FROM python AS runtime
 

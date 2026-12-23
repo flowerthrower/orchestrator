@@ -19,6 +19,8 @@
 set -euo pipefail
 demo_dir=${MQSC_AFQMC_ROOT:-/workspace/demos/qc-afqmc}
 
+# The AWS example eagerly compiles propagation kernels even for measurement.
+export NUMBA_OPT=${NUMBA_OPT:-0}
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 srun python "$demo_dir/run.py" --stage measure --output "results/$SLURM_JOB_ID" "$@"

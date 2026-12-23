@@ -18,6 +18,7 @@ import multiprocessing as mp
 import os
 import sys
 import time
+from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -68,24 +69,32 @@ def shadow_device(device_id: str, seed: int) -> QDMIDevice:
 
 
 def measure(args: argparse.Namespace) -> None:
-    """Sample the trial-state shadows on the allocated device and save them."""
+    """Sample the trial-state shadows on the allocated device and save them.
+
+    Raises:
+        ValueError: If the returned shadows, permutations or shot totals are incomplete.
+    """
     workload = WORKLOADS[args.workload]
     device_id = resolve_device(args.device, builtin_driver.registered_device_ids(), default=DEFAULT_DEVICE_ID)
     device = shadow_device(device_id, args.seed)
     os.environ["SEED"] = str(args.seed)  # Upstream seeds its single shadow-generation call from SEED.
+    args.output.mkdir(parents=True, exist_ok=True)
     try:
         counts, permutations = collect_shadows(workload["shadows"], workload["shots"], device)
     finally:
-        # Keep remote job IDs in the job log, also when collection fails.
-        job = device.last_job
-        # Batched shadows share one job, so list each ID once.
-        job_ids = list(
-            dict.fromkeys(a.handle.id for e in (job.entries if job else ()) for a in e.attempts if a.handle is not None)
-        )
-        sys.stderr.write(f"QDMI job IDs: {job_ids}\n")
-    assert len(counts) == workload["shadows"]
-    assert all(sum(snapshot.values()) == workload["shots"] for snapshot in counts)
-    args.output.mkdir(parents=True, exist_ok=True)
+        # Report each shared handle once, even when collection fails.
+        entries = device.last_job.entries if device.last_job else ()
+        for attempt in (a for entry in entries for a in entry.attempts):
+            if attempt.handle is not None and attempt.program_index == 0:
+                with suppress(Exception):
+                    sys.stderr.write(f"QDMI job ID: {attempt.handle.id}\n")
+    if (
+        len(counts) != workload["shadows"]
+        or len(permutations) != len(counts)
+        or any(sum(snapshot.values()) != workload["shots"] for snapshot in counts)
+    ):
+        msg = "Incomplete shadow measurements or signed permutations"
+        raise ValueError(msg)
     measurements = {
         "molecule": {"bond_length_angstrom": args.bond_length, "basis": "sto-3g", "trial_angle_radians": 0.12},
         "workload": {"name": args.workload, **workload},
@@ -95,7 +104,10 @@ def measure(args: argparse.Namespace) -> None:
         "output": counts,
         "Q_save": permutations,
     }
-    (args.output / "measurements.json").write_text(json.dumps(measurements) + "\n", encoding="utf-8")
+    path = args.output / "measurements.json"
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(measurements) + "\n", encoding="utf-8")
+    temporary.replace(path)
 
 
 def propagate(args: argparse.Namespace, comm: Comm | None = None) -> None:
@@ -291,8 +303,8 @@ def main() -> None:
     args = parser.parse_args()
     if not math.isfinite(args.bond_length) or args.bond_length <= 0:
         parser.error("--bond-length must be positive and finite")
-    if args.workers < 1 or not 0 < args.seed < 2**31:
-        parser.error("--workers must be positive and --seed must be between 1 and 2147483647")
+    if args.workers < 1 or args.seed not in range(2**32):
+        parser.error("--workers must be positive and --seed must be an unsigned 32-bit integer")
     if args.mpi and args.stage != "propagate":
         parser.error("--mpi requires --stage propagate")
     if args.checkpoints and not args.mpi:

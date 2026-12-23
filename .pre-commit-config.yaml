@@ -1,11 +1,25 @@
-# Install with `uv tool install prek && prek install`; run with `uvx nox -s lint`.
-exclude: ^(brand/(mqsc\.svg|Poppins-OFL\.txt)$|demos/qc-afqmc/upstream/|docs/_static/(mqsc|orchestrator).*\.svg$)
+# To run all pre-commit checks, use:
+#
+#     uvx prek run -a
+#
+# To install or update prek and set up hooks that run every time you commit:
+#
+#     uv tool install --upgrade prek
+#     prek install
+#
+
+minimum_prek_version: "0.6.0"
+
 ci:
   autoupdate_commit_msg: "⬆️🪝 update pre-commit hooks"
   autoupdate_schedule: quarterly
   autofix_commit_msg: "🎨 pre-commit fixes"
   skip: [ty]
+
+exclude: ^(brand/(mqsc\.svg|Poppins-OFL\.txt)$|demos/qc-afqmc/upstream/|docs/_static/(mqsc|orchestrator).*\.svg$)
+
 repos:
+  ## Standard hooks
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -14,78 +28,126 @@ repos:
         fail_fast: true
         priority: 0
       - id: end-of-file-fixer
+        priority: 1
+        stage_fixed: true
       - id: trailing-whitespace
+        priority: 2
+        stage_fixed: true
       - id: check-toml
+        priority: 0
       - id: check-json
+        priority: 0
       - id: check-added-large-files
         args: [--maxkb=500]
+        priority: 0
       - id: detect-private-key
+        priority: 0
+
+  ## Check JSON schemata
   - repo: https://github.com/python-jsonschema/check-jsonschema
     rev: 0.40.0
     hooks:
       - id: check-github-workflows
+        priority: 0
       - id: check-compose-spec
+        priority: 0
       - id: check-readthedocs
+        priority: 0
+
+  ## Check for security issues in GitHub Actions workflows
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.33.1
     hooks:
       - id: zizmor
+        priority: 0
+
+  ## Check pyproject.toml file
   - repo: https://github.com/henryiii/validate-pyproject-schema-store
-    rev: 2026.12.06
+    rev: 2026.12.12
     hooks:
       - id: validate-pyproject
-  - repo: https://github.com/adhtruong/mirrors-typos
-    rev: v1.53.0
-    hooks:
-      - id: typos
+        priority: 0
+
+  ## Ensure uv.lock is up to date
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.13
+    rev: 0.13.14
     hooks:
       - id: uv-lock
-  - repo: https://github.com/rbubley/mirrors-prettier
-    rev: v3.10.2
-    hooks:
-      - id: prettier
-        types_or: [yaml, html, css, javascript, json, json5]
-  - repo: https://github.com/rvben/rumdl-pre-commit
-    rev: v0.3.11
-    hooks:
-      - id: rumdl
-        args: [--fix]
-      - id: rumdl-fmt
-  - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.4
-    hooks:
-      - id: pyproject-fmt
-        priority: 5
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
-    hooks:
-      - id: ruff-check
-        require_serial: true
-        priority: 6
-      - id: ruff-format
-        priority: 8
-  - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1-1
-    hooks:
-      - id: shellcheck
-  - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v0.0.115
-    hooks:
-      - id: ty
-        # uv check skips virtual workspace roots; check the repository tools explicitly.
-        entry: uv run --locked --only-group dev ty check
-        priority: 9
-  - repo: https://github.com/emzeat/mz-lictools
-    rev: v2.10.0
-    hooks:
-      - id: license-tools
-        priority: 4
+        priority: 0
+
+  ## Check for common capitalization mistakes
   - repo: local
     hooks:
       - id: disallow-caps
         name: Disallow improper capitalization
         language: pygrep
         entry: \b(Mqsc|Mqt|Iqm|Ibm|Numpy|Cmake|Github|PyTest)\b
-        exclude: ^\.pre-commit-config\.yaml$
+        exclude: ^(\.pre-commit-config\.yaml)$
+        priority: 0
+
+  ## Check for typos
+  - repo: https://github.com/adhtruong/mirrors-typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+        priority: 3
+
+  ## Check license headers
+  - repo: https://github.com/emzeat/mz-lictools
+    rev: v2.10.0
+    hooks:
+      - id: license-tools
+        priority: 4
+
+  ## Check shell scripts with ShellCheck
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1-1
+    hooks:
+      - id: shellcheck
+        priority: 0
+
+  ## Format configuration files with prettier
+  - repo: https://github.com/rbubley/mirrors-prettier
+    rev: v3.10.2
+    hooks:
+      - id: prettier
+        types_or: [yaml, html, css, javascript, json, json5]
+        priority: 5
+
+  ## Format Markdown files with rumdl
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.4.2
+    hooks:
+      - id: rumdl
+        args: [--fix]
+        priority: 5
+      - id: rumdl-fmt
+        priority: 6
+
+  ## Format pyproject.toml with pyproject-fmt
+  - repo: https://github.com/tox-dev/pyproject-fmt
+    rev: v2.31.4
+    hooks:
+      - id: pyproject-fmt
+        priority: 5
+
+  ## Format and lint Python files with ruff
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        require_serial: true
+        priority: 6
+      - id: ruff-format
+        types_or: [python, pyi, jupyter, markdown]
+        priority: 8
+
+  ## Check Python types with ty
+  - repo: https://github.com/astral-sh/ty-pre-commit
+    rev: v1.4.0
+    hooks:
+      - id: ty
+        # Check the tools at the virtual workspace root.
+        args: [--no-project]
+        additional_dependencies: [fonttools, pytest]
+        priority: 9

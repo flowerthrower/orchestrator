@@ -31,7 +31,7 @@ def reason(device_id: str) -> str:
         if device_id not in qdmi_driver.registered_device_ids():
             return "unregistered"
         return qdmi_driver.open_device(device_id).status().name.lower()
-    except Exception:  # ruff: ignore[blind-except] - Any provider failure closes admission without leaking credentials.
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - Any provider failure closes admission without leaking credentials.
         # Device diagnostics may contain credentials, so only a fixed reason is reported.
         return "unavailable"
 

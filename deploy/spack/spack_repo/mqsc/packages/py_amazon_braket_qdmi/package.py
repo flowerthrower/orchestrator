@@ -19,13 +19,12 @@ class PyAmazonBraketQdmi(PythonPackage):
 
     homepage = "https://github.com/munich-quantum-software/amazon-braket-qdmi-device"
     git = homepage + ".git"
-    version("1.4.3", commit="68b75677e7aad760b3a96d5f503f0638945c56b3")
-    depends_on("py-mqt-core@4.2.1:", type="run")
+    version("1.5.0", commit="ee3aae2dcd3549c5be9694c69b52397592c3a866")
+    depends_on("py-mqt-core@4.3:", type="run")
     depends_on("py-scikit-build-core@1.1:", type="build")
-    depends_on("py-vcs-versioning@2.3:", type="build")
     depends_on("cmake@3.28:", type="build")
     depends_on("ninja", type="build")
-    depends_on("aws-sdk-cpp@1.11.936", type=("build", "link"))
+    depends_on("aws-sdk-cpp@1.11.949", type=("build", "link"))
     depends_on("curl", type=("build", "link"))
     depends_on("openssl", type=("build", "link"))
     depends_on("zlib-api", type=("build", "link"))

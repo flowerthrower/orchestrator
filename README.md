@@ -20,7 +20,7 @@ turn those measurements into a scientific result. The MQSC Orchestrator brings
 these stages together in a deployable reference system.
 
 Write applications in Qiskit or PennyLane, compile with the MQT Compiler
-Collection, and reach devices through QDMI. Slurm 26.11.0 schedules access to
+Collection, and reach devices through QDMI. Slurm 26.11.1 schedules access to
 quantum devices through hierarchical resources (HRES). Our main showcase,
 **QC-AFQMC**, follows this journey from a small molecular problem to quantum
 measurements and distributed classical propagation.

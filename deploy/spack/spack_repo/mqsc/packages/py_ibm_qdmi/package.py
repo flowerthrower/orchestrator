@@ -17,10 +17,9 @@ class PyIbmQdmi(PythonPackage):
 
     homepage = "https://github.com/munich-quantum-software/ibm-qdmi-device"
     git = homepage + ".git"
-    version("1.1.1", commit="8823485cb8971e800c014877d09edc4fce3b8c57")
-    depends_on("py-mqt-core@4.2.1:", type="run")
+    version("1.2.0", commit="69d3919fedc2c601d7a79cb1ab9ecb4d4102efda")
+    depends_on("py-mqt-core@4.3:", type="run")
     depends_on("py-scikit-build-core@1.1:", type="build")
-    depends_on("py-vcs-versioning@2.3:", type="build")
     depends_on("cmake@3.28:", type="build")
     depends_on("ninja", type="build")
     depends_on("curl", type=("build", "link"))

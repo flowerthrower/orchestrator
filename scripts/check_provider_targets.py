@@ -24,18 +24,19 @@ SHOTS = 32
 
 def check(device_id: str) -> None:
     """Compile an asymmetric circuit for one device and check its meaning on DDSIM."""
+    from mqt.core import ddsim
     from mqt.core.mlir import (
         CompilationOptions,
         OutputFormat,
-        QIRProfile,
+        PayloadSpecification,
         TargetEnvironment,
         compile_program,
-        decode_counts,
+        serialize_program,
     )
-    from mqt.core.qdmi import ProgramFormat, builtin_driver
+    from mqt.core.qdmi import ProgramFormat
     from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 
-    environment = TargetEnvironment.from_device(builtin_driver.open_device(device_id))
+    environment = TargetEnvironment.from_device(device_id)
     circuit = QuantumCircuit(QuantumRegister(4, "q"), ClassicalRegister(2, "a"), ClassicalRegister(2, "b"))
     circuit.x(0)
     circuit.measure(0, 2)
@@ -44,31 +45,30 @@ def check(device_id: str) -> None:
     circuit.measure(3, 3)  # Base Profile QIR requires every output bit to be measured.
     options = CompilationOptions(seed=17)
     # The exact payload and format that submission to this device would send.
-    compiled = compile_program(circuit, target=environment, options=options)
+    native = compile_program(circuit, target=environment, options=options, output=OutputFormat.QC)
+    compiled = serialize_program(native, target=environment)
     if not compiled.payload:
         msg = f"{device_id}: empty {compiled.program_format.name} payload"
         raise AssertionError(msg)
 
-    if compiled.program_format in {ProgramFormat.QASM2, ProgramFormat.QASM3, ProgramFormat.QIR_BASE_STRING}:
-        payload, program_format, layout = compiled.payload, compiled.program_format, compiled.result_layout
-    else:
-        # DDSIM cannot read this format; run the same target-native program as Base Profile QIR.
-        native = compile_program(circuit, target=environment.target, options=options, output=OutputFormat.QC)
-        payload = native.to_qir(QIRProfile.BASE).to_llvm_ir()
-        program_format, layout = ProgramFormat.QIR_BASE_STRING, None
-
-    # Physical qubit IDs can be sparse, so DDSIM needs the largest ID, not the site count.
+    # Size DDSIM by physical ID, since the provider's sites may be sparse.
     width = max(site.id for site in environment.target.sites) + 1
-    simulator = builtin_driver.open_device("mqt.ddsim.default", custom1=str(width))
-    job = simulator.submit_job(payload, program_format, SHOTS)
+    simulator = ddsim.open_device(num_qubits=width)
+    executable = compiled
+    if compiled.program_format not in simulator.supported_program_formats():
+        # Serialize the same placement and use the readout layout of the new payload.
+        qir = PayloadSpecification.from_program_format(ProgramFormat.QIR_BASE_STRING)
+        executable = serialize_program(native, target=TargetEnvironment(environment.target, qir))
+
+    job = simulator.submit_job(executable.payload, executable.program_format, SHOTS)
     if not job.wait(300):
         msg = f"{device_id}: DDSIM did not finish the compiled program"
         raise TimeoutError(msg)
     # QDMI labels use descending classical-bit indices: c[3] ... c[0].
-    require_counts(decode_counts(job.get_counts(), compiled.result_width, SHOTS, layout), "0100", SHOTS)
+    require_counts(executable.decode_counts(job.get_counts(), SHOTS), "0100", SHOTS)
     print(
         f"PASS {device_id}: {environment.target.num_sites} sites, {compiled.program_format.name} payload, "
-        f"{program_format.name} on DDSIM"
+        f"{executable.program_format.name} on DDSIM"
     )
 
 

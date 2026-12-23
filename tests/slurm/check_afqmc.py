@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pennylane.typing import Result, ResultBatch
 
 import numpy as np
-import pennylane as qml
+import pennylane as qp
 from openfermion import InteractionOperator, get_sparse_operator
 from openfermion.chem.molecular_data import spinorb_from_spatial
 
@@ -34,7 +34,7 @@ matchgate = import_module("afqmc.utils.matchgate")
 shadow = import_module("afqmc.shadow_collection")
 
 
-class RecordedReference(qml.devices.DefaultQubit):
+class RecordedReference(qp.devices.DefaultQubit):
     """Retain the upstream circuit for an independent trial-state check."""
 
     def execute(
@@ -49,8 +49,8 @@ def check_science() -> None:
     """Check the trial amplitudes, Majorana conjugation, and two H2 geometries."""
     reference = RecordedReference(wires=4, seed=7)
     shadow.run(1, 16, reference)
-    trial = qml.tape.QuantumScript(reference.tapes[0].operations[:3])
-    state = qml.matrix(trial, wire_order=range(4))[:, 0]
+    trial = qp.tape.QuantumScript(reference.tapes[0].operations[:3])
+    state = qp.matrix(trial, wire_order=range(4))[:, 0]
     expected = np.zeros(16)
     expected[[0, 3, 12]] = [1, -np.sin(0.06), np.cos(0.06)]
     np.testing.assert_allclose(state, expected / np.sqrt(2), atol=1e-14)
@@ -65,10 +65,10 @@ def check_science() -> None:
         orthogonal, _ = shadow.random_signed_permutation(8, rng)
         schedule, angles, signs = matchgate.compile_gaussian_givens(orthogonal)
 
-        with qml.queuing.AnnotatedQueue() as queue:
+        with qp.queuing.AnnotatedQueue() as queue:
             matchgate.apply_gaussian_givens(angles, schedule)
             matchgate.apply_pauli_layer(signs)
-        unitary = qml.matrix(qml.tape.QuantumScript.from_queue(queue), wire_order=range(4))
+        unitary = qp.matrix(qp.tape.QuantumScript.from_queue(queue), wire_order=range(4))
         np.testing.assert_allclose(
             unitary.conj().T @ majoranas @ unitary,
             np.einsum("jk,kab->jab", orthogonal, majoranas),

@@ -16,4 +16,4 @@ class MqscMlirSdk(BundlePackage):
     """External SDK, distinct from the host's LLVM compiler installation."""
 
     homepage = "https://github.com/munich-quantum-software/setup-mlir"
-    version("23.1.4")
+    version("23.1.8")

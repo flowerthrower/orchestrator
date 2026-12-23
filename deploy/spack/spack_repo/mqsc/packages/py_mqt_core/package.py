@@ -24,14 +24,13 @@ class PyMqtCore(PythonPackage):
 
     homepage = "https://mqt.readthedocs.io/projects/core"
     git = "https://github.com/munich-quantum-toolkit/core.git"
-    version("4.2.1", commit="020cb98c2acb4d62a15193f09e1ec6774460c867")
+    version("4.3.0", commit="95c0816a2a7c016f144bbbe5dc893be3de513a67")
     depends_on("python@3.14:", type=("build", "run"))
-    depends_on("py-scikit-build-core@1.1:", type="build")
-    depends_on("py-vcs-versioning@2.3:", type="build")
-    depends_on("py-nanobind@3.1:", type="build")
+    depends_on("py-scikit-build-core@1.2:", type="build")
+    depends_on("py-nanobind@3.1", type="build")
     depends_on("cmake@4.4.1:", type="build")
     depends_on("ninja", type="build")
-    depends_on("mqsc-mlir-sdk@23.1.4", type=("build", "link"))
+    depends_on("mqsc-mlir-sdk@23.1.8", type=("build", "link"))
     depends_on("c", type="build")
     depends_on("cxx", type="build")
 
@@ -43,4 +42,3 @@ class PyMqtCore(PythonPackage):
     def setup_build_environment(self, env: EnvironmentModifications) -> None:
         """Select the compiler SDK from this concrete environment."""
         env.set("MLIR_DIR", self.spec["mqsc-mlir-sdk"].prefix.lib.cmake.mlir)
-        env.set("VCS_VERSIONING_PRETEND_VERSION_FOR_MQT_CORE", str(self.spec.version))

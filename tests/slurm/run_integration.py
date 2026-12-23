@@ -102,7 +102,7 @@ def run(
             command, 124 if isinstance(error, subprocess.TimeoutExpired) else 127, "", str(error)
         )
     if result.stdout:
-        LOGGER.info("%s", result.stdout.rstrip())
+        LOGGER.log(logging.DEBUG if "--json" in command else logging.INFO, "%s", result.stdout.rstrip())
     if result.stderr:
         LOGGER.info("%s", result.stderr.rstrip())
     if check and result.returncode != 0:
@@ -161,43 +161,33 @@ def wait_for(description: str, predicate: Callable[[], bool], timeout: float = T
     raise TimeoutError(msg)
 
 
-def node_record(node: str) -> str:
+def node_record(node: str) -> dict[str, Any]:
     """Return one machine-readable Slurm node record."""
-    return controller("scontrol", "show", "node", node, "--oneliner").stdout.strip()
+    (record,) = json.loads(controller("scontrol", "--json", "show", "node", node).stdout)["nodes"]
+    return record
 
 
 def node_layers(node: str) -> set[tuple[str, str]]:
     """Return the HRES layers that contain a node."""
-    (record,) = json.loads(controller("scontrol", "--json", "show", "node", node).stdout)["nodes"]
-    return {(layer["hres_name"], layer["layer_name"]) for layer in record.get("hres", [])}
+    return {(layer["hres_name"], layer["layer_name"]) for layer in node_record(node).get("hres", [])}
 
 
 def node_is_idle(node: str, cpus: int, memory: int) -> bool:
     """Return whether a compute node has registered and is idle."""
     record = node_record(node)
-    return "State=IDLE" in record and f"CPUTot={cpus} " in record and f"RealMemory={memory} " in record
-
-
-def job_record(job_id: str) -> tuple[str, str, str] | None:
-    """Return state, reason, and node for an active job."""
-    output = controller("squeue", "--noheader", "--jobs", job_id, "--format=%T|%R|%N").stdout.strip()
-    if not output:
-        return None
-    state, reason, node = output.split("|", maxsplit=2)
-    # squeue renders a pending reason in parentheses even with a custom format.
-    if reason.startswith("(") and reason.endswith(")"):
-        reason = reason[1:-1]
-    return state, reason, node
+    return "IDLE" in record["state"] and record["cpus"] == cpus and record["real_memory"] == memory
 
 
 def job_matches(job_id: str, state: str, *, node: str | None = None, reason: str | None = None) -> bool:
     """Return whether an active job has the requested observable state."""
-    record = job_record(job_id)
-    if record is None:
+    jobs = json.loads(controller("squeue", "--json", "--jobs", job_id).stdout)["jobs"]
+    if not jobs:
         return False
-    actual_state, actual_reason, actual_node = record
+    (record,) = jobs
     return (
-        actual_state == state and (node is None or actual_node == node) and (reason is None or actual_reason == reason)
+        record["job_state"] == [state]
+        and (node is None or record["nodes"] == node)
+        and (reason is None or record["state_reason"] == reason)
     )
 
 
@@ -242,19 +232,25 @@ def submit(script: str, license_expression: str, *, node: str | None = None, hol
     return job_id
 
 
-def license_record(name: str) -> dict[str, str]:
-    """Parse one `scontrol show lic` record."""
-    output = controller("scontrol", "show", "lic", name, "--oneliner").stdout
-    return dict(field.split("=", maxsplit=1) for field in output.split() if "=" in field)
+def license_records() -> dict[str, dict[str, Any]]:
+    """Read the reference cluster's single layer per device in one controller query."""
+    records = json.loads(controller("scontrol", "--json", "show", "licenses").stdout)["licenses"]
+    return {record["LicenseName"]: record for record in records}
 
 
-def assert_license(name: str, *, total: int, used: int, free: int) -> None:
+def admission_ready() -> bool:
+    """Wait for both local devices while requiring every provider layer to stay closed."""
+    records = license_records()
+    for name in PROVIDER_DEVICES:
+        assert records[name]["DisableLayer"], name
+    return not records["mqt.ddsim.default"]["DisableLayer"] and not records["mqt.sc.default"]["DisableLayer"]
+
+
+def assert_license(name: str, *, total: int, used: int) -> None:
     """Require the exact static Slurm license counters."""
-    record = license_record(name)
-    expected = {"LicenseName": name, "Total": str(total), "Used": str(used), "Free": str(free)}
-    if not expected.items() <= record.items():
-        msg = f"Unexpected license record for {name}: {record}; expected {expected}"
-        raise AssertionError(msg)
+    record = license_records()[name]
+    expected = {"Total": total, "Used": used, "Free": total - used, "Reserved": 0}
+    assert expected.items() <= record.items(), (record, expected)
 
 
 def load_result(kind: str, job_id: str) -> dict[str, Any]:
@@ -337,8 +333,8 @@ def print_diagnostics() -> None:
 
 def test_core() -> None:
     """Verify admission and execution with the bundled DDSIM and SC devices."""
-    assert_license("mqt.ddsim.default", total=2, used=0, free=2)
-    assert_license("mqt.sc.default", total=1, used=0, free=1)
+    assert_license("mqt.ddsim.default", total=2, used=0)
+    assert_license("mqt.sc.default", total=1, used=0)
 
     first = submit("bell_job.py", "mqt.ddsim.default:1", node=QANS[0], hold=True)
     second = submit("bell_job.py", "mqt.ddsim.default:1", node=QANS[1], hold=True)
@@ -346,16 +342,16 @@ def test_core() -> None:
     wait_for_result("ddsim", second, "the second DDSIM Bell result")
     wait_for("the first DDSIM job to hold on its node", lambda: job_matches(first, "RUNNING", node=QANS[0]))
     wait_for("the second DDSIM job to hold on its node", lambda: job_matches(second, "RUNNING", node=QANS[1]))
-    if "CPUAlloc=1" not in node_record(QANS[0]) or "CPUAlloc=1" not in node_record(QANS[1]):
+    if any(node_record(qan)["alloc_cpus"] != 1 for qan in QANS):
         msg = "Each held DDSIM job must leave processors free on its quantum access node"
         raise AssertionError(msg)
 
     third = submit("bell_job.py", "mqt.ddsim.default:1")
     wait_for(
         "the third DDSIM job to wait for its license",
-        lambda: job_matches(third, "PENDING", node="", reason="ReqNodeNotAvail, May be reserved for other job"),
+        lambda: job_matches(third, "PENDING", node="", reason="ReqNodeNotAvail"),
     )
-    assert_license("mqt.ddsim.default", total=2, used=2, free=0)
+    assert_license("mqt.ddsim.default", total=2, used=2)
 
     sc_job = submit("sc_job.py", "mqt.sc.default:1")
     wait_for_result("sc", sc_job, "the SC job to execute on a free CPU")
@@ -376,7 +372,7 @@ def test_core() -> None:
     controller("scontrol", "reconfigure")
     wait_for(
         "the failed QDMI probe to disable its HRES layer",
-        lambda: license_record("mqt.ddsim.default")["DisableLayer"] == "true",
+        lambda: license_records()["mqt.ddsim.default"]["DisableLayer"],
     )
     wait_for(
         "the controller to log why admission closed",
@@ -392,14 +388,14 @@ def test_core() -> None:
             f"{qan} to retain every HRES layer after reconfiguration",
             lambda qan=qan: node_layers(qan) == expected_layers,
         )
-    wait_for("the unaffected SC layer to recover", lambda: license_record("mqt.sc.default")["DisableLayer"] == "false")
-    assert_license("mqt.ddsim.default", total=2, used=2, free=0)
+    wait_for("the unaffected SC layer to recover", lambda: not license_records()["mqt.sc.default"]["DisableLayer"])
+    assert_license("mqt.ddsim.default", total=2, used=2)
     assert job_matches(first, "RUNNING")
     assert job_matches(second, "RUNNING")
     for job_id in (first, second):
         (RUNTIME / "jobs" / f"release-{job_id}").touch()
         wait_for(f"the released DDSIM job {job_id} to finish", lambda job_id=job_id: job_finished(job_id))
-    assert_license("mqt.ddsim.default", total=2, used=0, free=2)
+    assert_license("mqt.ddsim.default", total=2, used=0)
     job(
         "srun", "--immediate=5", "--time=1", "--partition=quantum", "--licenses=mqt.sc.default", "/bin/true", timeout=60
     )
@@ -427,8 +423,7 @@ def test_core() -> None:
     ).stdout.strip()
     assert accounting.startswith("mqt-dev|research|quantum|"), accounting
     assert "license/mqt.ddsim.default=1" in accounting, accounting
-    assert_license("mqt.ddsim.default", total=2, used=0, free=2)
-    assert license_record("mqt.ddsim.default")["Reserved"] == "0"
+    assert_license("mqt.ddsim.default", total=2, used=0)
 
     LOGGER.info(
         "Slurm enforced license capacity, kept unavailable-device jobs pending without allocating nodes, "
@@ -480,9 +475,11 @@ def test_applications() -> None:
         "--time=10",
         "--mem=8G",
         "--output=/jobs/afqmc-measure.log",
-        "--wrap",
-        "OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 srun python /workspace/demos/qc-afqmc/run.py "
-        "--stage measure --smoke --output /jobs/afqmc",
+        "/workspace/demos/qc-afqmc/measure.sh",
+        "--seed=0",
+        "--smoke",
+        "--output",
+        "/jobs/afqmc",
         timeout=30,
     ).stdout.strip()
     if not re.fullmatch(r"[0-9]+", measurement):
@@ -509,7 +506,10 @@ def test_applications() -> None:
     wait_for("AFQMC measurement", lambda: job_finished(measurement), timeout=660)
     wait_for("AFQMC propagation", lambda: job_finished(propagation), timeout=660)
     summary = json.loads((RUNTIME / "jobs/afqmc/summary.json").read_text())
-    assert summary["qdmi_jobs"] > 0
+    assert summary["qdmi_jobs"] == 1
+    log = (RUNTIME / "jobs/afqmc-measure.log").read_text()
+    assert log.count("QDMI job ID: ") == 1
+    assert not (RUNTIME / "jobs/afqmc/measurements.json.tmp").exists()
     assert summary["device"] == "mqt.ddsim.default"
     assert summary["workload"]["name"] == "smoke"
     assert summary["workers"] == 4
@@ -632,10 +632,10 @@ def main() -> None:
 
         version_output = controller("scontrol", "--version").stdout.strip()
         version_match = re.fullmatch(
-            r"slurm(?:-wlm)?\s+(\d+)\.(\d+)\.\d+(?:-\d+)?", version_output, flags=re.IGNORECASE
+            r"slurm(?:-wlm)?\s+(\d+)\.(\d+)\.(\d+)(?:-\d+)?", version_output, flags=re.IGNORECASE
         )
-        if version_match is None or tuple(map(int, version_match.groups())) < (26, 11):
-            msg = f"The fixture requires a Slurm release of 26.11.0 or newer, got {version_output!r}"
+        if version_match is None or tuple(map(int, version_match.groups())) < (26, 11, 1):
+            msg = f"The fixture requires a Slurm release of 26.11.1 or newer, got {version_output!r}"
             raise RuntimeError(msg)
 
         for partition, nodes, cpus, memory in (("compute", NODES, 2, 2048), ("quantum", QANS, 4, 8192)):
@@ -648,13 +648,7 @@ def main() -> None:
                 controller("sinfo", f"--partition={partition}", "--Node", "--noheader", "--format=%N").stdout.split()
             )
             assert registered == set(nodes), registered
-        for license_name in ("mqt.ddsim.default", "mqt.sc.default"):
-            wait_for(
-                f"{license_name} to become available",
-                lambda license_name=license_name: license_record(license_name)["DisableLayer"] == "false",
-            )
-        for license_name in PROVIDER_DEVICES:
-            assert license_record(license_name)["DisableLayer"] == "true", license_name
+        wait_for("DDSIM and SC admission", admission_ready)
         test_partitions()
         test_core()
         test_job_environment()

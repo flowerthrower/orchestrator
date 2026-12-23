@@ -33,13 +33,17 @@ postprocessing succeeded.
 ## HRES integration and upgrades
 
 SchedMD classifies [HRES](https://slurm.schedmd.com/hres.html) as a beta feature
-in Slurm 26.11.0. Check the Slurm release notes for changes to `resources.yaml`
-and the Lua callbacks before upgrading. The reference callback probes each
-configured QDMI device within a time bound, every 30 seconds for local devices
-and every three minutes for remote ones, and updates local admission; Slurm owns
-allocation and accounting. No second scheduler maintains a competing allocation
-ledger. Preserve provider identity from admission through compilation and
-submission.
+in Slurm 26.11. Check the release notes for changes to `resources.yaml` and the
+Lua callbacks before upgrading. The callback checks local devices every 30
+seconds and remote devices every three minutes. Slurm's `maintenance_timeout`
+logs slow callbacks. The callback enforces a separate 10-second probe timeout
+and closes admission on failure. Slurm handles allocation and accounting.
+
+The reference cluster runs standalone. If your site belongs to a federation,
+review
+[SchedMD's upgrade notes](https://github.com/SchedMD/slurm/blob/slurm-26-11-1-1/RELEASE_NOTES.md#upgrading)
+before deploying Slurm 26.11.1. Federation is deprecated, and a federated
+`slurmctld` exits at startup unless `FederationParameters=fed_enable` is set.
 
 Treat every Slurm/Core/provider update as an integration change. Re-run
 discovery, capacity exhaustion, independent-device admission, unavailable-device
@@ -70,3 +74,26 @@ reopening admission. Keep the matching old images and configuration for
 rollback; never roll back a changed database schema without a compatible
 database restore. A backup that has not passed restoration testing is not
 release evidence.
+
+### Retiring Compose workers
+
+The `node` containers register as
+[dynamic nodes](https://slurm.schedmd.com/dynamic_nodes.html#delete) using their
+container hostnames. Recreating them gives them new names. The controller
+remembers the old names across upgrades, so a retired worker can still appear in
+the `compute` partition.
+
+Before replacing the workers, compare the running containers with Slurm's node
+list and record the names you plan to retire.
+
+```bash
+docker inspect --format '{{.Config.Hostname}}' \
+  $(docker compose -f deploy/slurm/compose.yml ps -q node)
+docker compose -f deploy/slurm/compose.yml exec controller sinfo -N -p compute
+```
+
+Drain the workers and wait for jobs and reservations to finish. Stop the workers
+with `docker compose -f deploy/slurm/compose.yml stop node`, keeping the
+controller running. On the controller, run `scontrol delete NodeName=<name>` for
+each confirmed retired worker. A `NOT_RESPONDING` flag can also mean a temporary
+outage. Verify the replacement workers with `sinfo` before submitting new jobs.

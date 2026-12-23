@@ -100,19 +100,26 @@ still determine authorization.
 
 ## Existing clusters
 
-Build Slurm 26.11.0 with Lua support using the supplied Spack recipe. Install
-the shared Core/provider environment on QANs, the Lua callback and bounded QDMI
-probe on the controller, and register devices in `resources.yaml`. Adapt node
-names, partitions, accounts, and resource counts to site policy. Add matching
-accounting TRES and validate with the supplied acceptance scenarios.
+Build Slurm 26.11.1 with Lua support using the supplied Spack recipe. Install
+the MQT Core and QDMI environment on the QANs and the bounded QDMI probe on the
+controller. Slurm loads
+[the HRES Lua script](https://slurm.schedmd.com/hres.html#hres_lua) on both the
+controller and the execution nodes. Install it at the same path on each host,
+readable by job users and writable only by root.
 
-The callback starts admission closed, opens it for IDLE/BUSY devices, and closes
-it on probe failure or timeout, logging each change with a fixed reason; see
-[operations](operations.md). Running allocations retain their resources.
-Controller probe credentials and user job credentials are independent.
+Register devices in `resources.yaml` and add matching accounting TRES in
+`slurm.conf`. Adapt node names, partitions, accounts, and resource counts to
+site policy.
 
-When upgrading Slurm, rerun the outage, recovery, capacity, placement, and
-accounting checks described in [validation](validation.md).
+Admission starts closed. The callback opens it for IDLE or BUSY devices and
+closes it on probe failure or timeout. The controller logs a
+[reason](operations.md) for each change. Running allocations retain their
+resources. Controller probe credentials and user job credentials are
+independent.
+
+Before upgrading Slurm, review the
+[upgrade guidance](operations.md#hres-integration-and-upgrades) and rerun the
+[acceptance checks](validation.md) on a test cluster.
 
 ## Configuration and credentials
 
@@ -128,9 +135,16 @@ through one provider end to end.
 
 ## Stop
 
+For a pause, keep the containers so the compute workers retain their Slurm node
+names. Once jobs have finished, stop the cluster and start it again when needed.
+
 ```bash
-docker compose -f deploy/slurm/compose.yml down
+docker compose -f deploy/slurm/compose.yml stop
+docker compose -f deploy/slurm/compose.yml start --wait
 ```
 
-This preserves accounting volumes. Use `down --volumes` only when you intend to
-discard that cluster's accounting data.
+To remove the containers,
+[retire the compute workers](operations.md#retiring-compose-workers) before
+running `docker compose -f deploy/slurm/compose.yml down`. This preserves
+controller state and accounting history. Use `down --volumes` only when you
+intend to discard both.

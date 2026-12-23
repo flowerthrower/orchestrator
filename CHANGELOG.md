@@ -16,6 +16,13 @@ This project adheres to [Semantic Versioning].
 
 ### Changed
 
+- ⬆️ Deploy [MQT Core 4.3.0], [QDMI-on-IQM 1.7.0], [IBM QDMI 1.2.0],
+  [Amazon Braket QDMI 1.5.0] and [Pasqal QDMI 1.3.0]. QC-AFQMC reduces
+  measurement startup time and publishes complete measurements atomically.
+  ([#38]) ([**@burgholzer**])
+- ⬆️ Deploy [Slurm 26.11.1] with fixes for recreated dynamic nodes, priority
+  accrual for jobs waiting on dependencies, and accounting rollups. ([#34])
+  ([**@burgholzer**])
 - ⬆️ Deploy [Slurm 26.11.0] with upstream fixes for job completion and
   reservation accounting. ([#16]) ([**@burgholzer**])
 - ⬆️ Run Slurm accounting on MariaDB 13.0 and upgrade system tables when reusing
@@ -37,10 +44,18 @@ This project adheres to [Semantic Versioning].
 <!-- Version links -->
 
 [0.1.0]: https://github.com/munich-quantum-software/orchestrator/releases/tag/v0.1.0
+[MQT Core 4.3.0]: https://github.com/munich-quantum-toolkit/core/releases/tag/v4.3.0
+[QDMI-on-IQM 1.7.0]: https://github.com/iqm-finland/QDMI-on-IQM/releases/tag/v1.7.0
+[IBM QDMI 1.2.0]: https://github.com/munich-quantum-software/ibm-qdmi-device/releases/tag/v1.2.0
+[Amazon Braket QDMI 1.5.0]: https://github.com/munich-quantum-software/amazon-braket-qdmi-device/releases/tag/v1.5.0
+[Pasqal QDMI 1.3.0]: https://github.com/munich-quantum-software/pasqal-qdmi-device/releases/tag/v1.3.0
+[Slurm 26.11.1]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-1-1
 [Slurm 26.11.0]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-0-1
 
-<!-- PR links -->
+<!-- PR links (sorted by PR number in descending order) -->
 
+[#38]: https://github.com/munich-quantum-software/orchestrator/pull/38
+[#34]: https://github.com/munich-quantum-software/orchestrator/pull/34
 [#16]: https://github.com/munich-quantum-software/orchestrator/pull/16
 [#15]: https://github.com/munich-quantum-software/orchestrator/pull/15
 [#14]: https://github.com/munich-quantum-software/orchestrator/pull/14

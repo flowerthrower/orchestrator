@@ -17,10 +17,9 @@ class PyIqmQdmi(PythonPackage):
 
     homepage = "https://github.com/iqm-finland/QDMI-on-IQM"
     git = homepage + ".git"
-    version("1.6.1", commit="065a1599b465ee417bc76fefe45c4dca287a7ba5")
-    depends_on("py-mqt-core@4.2.1:", type="run")
+    version("1.7.0", commit="d9851c8fcdee480e8bd91bb9400abe055663bd6e")
+    depends_on("py-mqt-core@4.3:", type="run")
     depends_on("py-scikit-build-core@1.1:", type="build")
-    depends_on("py-vcs-versioning@2.3:", type="build")
     depends_on("cmake@3.28:", type="build")
     depends_on("ninja", type="build")
     depends_on("curl", type=("build", "link"))

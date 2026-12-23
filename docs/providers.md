@@ -12,7 +12,7 @@ a device through one HRES resource with the same name.
    `mqt.core.qdmi.manifests` entry point registers its device IDs.
 2. **Catalogue.** `/etc/mqt-core/qdmi.json` (from `deploy/slurm/qdmi.json`)
    enables, disables, or configures devices by ID; see
-   [Core's configuration guide](https://mqt.readthedocs.io/projects/core/en/latest/qdmi/configuration.html).
+   [Core's configuration guide](https://mqt.readthedocs.io/projects/core/stable/qdmi/configuration.html).
 3. **Admit.** Add an HRES entry to `deploy/slurm/resources.yaml` and its
    `license/<id>` TRES to `AccountingStorageTRES` in `slurm.conf`. The Lua
    callback opens the device every 30 seconds for local devices and every three
@@ -173,7 +173,8 @@ digital device without submitting anything to it:
 2. Compile an asymmetric circuit to the exact payload that submission would
    send.
 3. Run that payload on DDSIM, or the same target-native program as Base Profile
-   QIR when DDSIM cannot read the format, and check the decoded counts.
+   QIR when DDSIM cannot read the format. Both serializations share one
+   placement. Decode counts with the readout layout of the payload DDSIM ran.
 
 Each week, or on demand, the workflow checks IQM Emerald, Garnet, and Sirius;
 IBM Aachen and Berlin; and on Amazon Braket, AQT Ibex Q1, IonQ Forte 1, IQM

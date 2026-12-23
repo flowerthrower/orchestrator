@@ -11,11 +11,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
   host-and-docs:
@@ -28,7 +29,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
-      - run: uvx nox -s lint tests docs
+      - run: uvx nox --non-interactive -s lint tests docs
   slurm:
     if: github.event.repository.private == false
     runs-on: ubuntu-26.04
