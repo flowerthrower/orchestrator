@@ -34,6 +34,17 @@ longer reads their count files and controls.
 
 - **Versions.** MQT Core 4.3.0 from its wheel, QDMI-on-IQM 1.7.0, Amazon Braket QDMI
   1.5.0, AWS SDK for C++ 1.11.949, on Orchestrator main of that day.
+
+28 December 2026:
+
+- **Versions.** Orchestrator main of that day (newer locked Python packages) and
+  Amazon Braket QDMI main after 1.5.0 (1.5.1.dev0), which reads a program set's
+  results from S3 while the task still runs. The driver records the listing
+  (`s3.ListObjectsV2`), each early read (`s3.GetObject.early`) and each reuse at
+  collection (`early_result_reused`). The other versions are unchanged: they are
+  the newest releases.
+- **Installer.** The environment installs the demo's `runtime` dependency group,
+  which upstream introduced.
 - **Protocols added.** `h3plus-queued-smoke` and `h3plus-queued-full`: every batch
   of an arm is submitted before the first is collected, the drivers wait in their
   own way, EQE1 runs the corpus once more as one job, and nothing is propagated.

@@ -189,6 +189,8 @@ BRAKET_CALLS = {
     "braket.CreateQuantumTask": "Aws::Braket::BraketClient::CreateQuantumTask",
     "braket.GetQuantumTask": "Aws::Braket::BraketClient::GetQuantumTask",
     "s3.GetObject": "Aws::S3::S3Client::GetObject", "s3.CreateBucket": "Aws::S3::S3Client::CreateBucket",
+    "s3.GetObject.early": "Aws::S3::S3Client::GetObject", "s3.ListObjectsV2": "Aws::S3::S3Client::ListObjectsV2",
+    "early_result_reused": "readResultJson",
     "sts.GetCallerIdentity": "Aws::STS::STSClient::GetCallerIdentity",
 }
 AWS_SDK_CALLS = {
