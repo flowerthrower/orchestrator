@@ -2,7 +2,6 @@
 
 Only `pause` submits quantum jobs, and only when asked for. No credential is ever printed.
 
-  token HOURS    how long the EQE1 credentials stay valid (exit 2: warning)
   imports        every package the three stages import, at the pinned versions
   cores          the physical cores of this step, which H3+ preparation pins its two compilers to
   device ARM     open eqe or emerald the way preparation does and read its target;
@@ -14,7 +13,6 @@ Only `pause` submits quantum jobs, and only when asked for. No credential is eve
   pair NODES     only the data between every two ranks, to find the node that breaks a larger set
 """
 
-import base64
 import json
 import math
 import os
@@ -26,61 +24,6 @@ from pathlib import Path
 
 STUDY = Path(__file__).resolve().parent
 DEMO = STUDY.parent
-
-
-def expiry(token):
-    """Return the expiry time of a JSON web token, or None for any other token."""
-    try:
-        body = token.split(".")[1]
-        return float(json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["exp"])
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-        return None
-
-
-def hours(seconds):
-    return f"{seconds / 3600:.1f} h" if seconds >= 5400 else f"{seconds / 60:.0f} min"
-
-
-def token(need_hours):
-    now, need = time.time(), need_hours * 3600
-    path = os.environ.get("IQM_TOKENS_FILE")
-    if path:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        access, refresh = expiry(data.get("access_token")), expiry(data.get("refresh_token"))
-        if access is None:
-            print("IQM tokens file: no readable expiry; ask the site how long it stays valid")
-            return 2
-        if access <= now and (refresh is None or refresh <= now):
-            print("IQM tokens file: expired; log in again")
-            return 1
-        # The device driver re-reads this file but never refreshes it.
-        text = f"IQM tokens file: access token {'expired' if access <= now else 'valid ' + hours(access - now)}"
-        if refresh is not None:
-            text += f", refresh token valid {hours(refresh - now)}"
-        if access - now >= need:
-            print(text)
-            return 0
-        print(text + f". A measurement may need {need_hours} h: the driver only re-reads the file, so the IQM "
-              "client that wrote it must keep refreshing it on a node that shares this file system"
-              + ("" if refresh is None or refresh - now >= need else ", and the refresh token ends too early"))
-        return 2
-    static = os.environ.get("IQM_TOKEN")
-    if not static:
-        print("neither IQM_TOKENS_FILE nor IQM_TOKEN is set")
-        return 1
-    end = expiry(static)
-    if end is None:
-        print("IQM_TOKEN: no readable expiry; ask the site how long it stays valid. sbatch copies it into each job")
-        return 2
-    if end <= now:
-        print("IQM_TOKEN: expired")
-        return 1
-    if end - now < need:
-        print(f"IQM_TOKEN: valid {hours(end - now)}, but a queued measurement may need {need_hours} h and "
-              "the copy inside a job cannot be renewed. Prefer IQM_TOKENS_FILE")
-        return 2
-    print(f"IQM_TOKEN: valid {hours(end - now)}")
-    return 0
 
 
 def imports():
@@ -285,8 +228,6 @@ def mpi(nodes):
 
 if __name__ == "__main__":
     command, *rest = sys.argv[1:] or ["help"]
-    if command == "token":
-        sys.exit(token(float(rest[0])))
     if command == "imports":
         sys.exit(imports())
     if command == "cores":

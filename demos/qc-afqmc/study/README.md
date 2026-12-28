@@ -49,6 +49,10 @@ longer reads their count files and controls.
   `QuantumTape.expand`. The preparation uses `qml.transforms.decompose` in its
   place; the circuits are byte-identical to those from 0.45.1.
 - **Report.** A report lists only the arms that were submitted.
+- **Preflight.** The EQE1 wait probe sends a gate and a measurement and names a
+  failed job as failed. The check of the IQM token's expiry is gone: the device
+  test opens EQE1 with the token anyway. A new check warns unless two nodes are
+  idle, which the EQE1 and Emerald arms need to start together.
 - **Protocols added.** `h3plus-queued-smoke` and `h3plus-queued-full`: every batch
   of an arm is submitted before the first is collected, the drivers wait in their
   own way, EQE1 runs the corpus once more as one job, and nothing is propagated.

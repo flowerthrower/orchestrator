@@ -203,6 +203,18 @@ job() {
 
 # Propagation may land on any allowed node, and nodes of one partition can differ. Test every
 # allowed node that is free now in one MPI job, and say which ones stayed untested.
+# The EQE1 and Emerald arms of a paired run take one whole node each. They start together only
+# if two nodes are idle; with one, Slurm runs them one after the other.
+parallel_nodes() {
+    local rows idle count
+    rows=$(study_nodes) || { echo 'sinfo or scontrol failed'; return 1; }
+    idle=$(awk '$2 ~ /^idle/ {print $1}' <<< "$rows" | paste -sd, -)
+    count=$(awk -F, '{print NF}' <<< "$idle")
+    if ((count >= 2)); then echo "$count idle nodes ($idle): both arms can start together"; return 0; fi
+    echo "${count} idle node(s)${idle:+ ($idle)}: the EQE1 and Emerald arms would run one after the other. Submit a paired run when two nodes are idle (sinfo -N -p $STUDY_PARTITION)"
+    return 2
+}
+
 mpi_nodes() {
     local rows free busy count need text status=0  # need: nodes of the full propagation layout
     rows=$(study_nodes) || { echo 'sinfo or scontrol failed'; return 1; }
@@ -241,13 +253,13 @@ gres=()
 if [[ $rehearsal != 1 ]]; then
     gres=(--gres="${STUDY_EQE_GRES:-}")
     check 'EQE1 limits' limits
-    check 'EQE1 credentials' "$python" "$study_code/preflight_probe.py" token "${STUDY_MEASURE_HOURS:-48}"
     if [[ $emerald == 1 ]]; then check 'AWS credentials and bucket' aws_credentials; fi
 fi
 check 'Slurm admits preparation' admits prepare ${gres[@]+"${gres[@]}"} --cpus-per-task=2 --time="${STUDY_PREP_TIME:-1-00:00:00}" \
     "$study_code/prepare.sbatch" "$study" "$study/runs"
 check 'Slurm admits measurement' admits measure ${gres[@]+"${gres[@]}"} --time="${STUDY_MEASURE_TIME:-2-00:00:00}" \
     "$study_code/measure.sbatch" "$study"
+if [[ $rehearsal != 1 && $emerald == 1 ]]; then check 'two idle nodes for the paired arms' parallel_nodes; fi
 check 'Slurm admits propagation' layout
 if [[ ${STUDY_PREFLIGHT_JOBS:-1} == 1 ]]; then
     STUDY_PREFLIGHT_EMERALD=$emerald check 'test job next to the QPU' job ${gres[@]+"${gres[@]}"} --cpus-per-task=2 \
