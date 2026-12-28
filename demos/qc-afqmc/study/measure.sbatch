@@ -21,6 +21,12 @@ study_runtime
 study_stage_snapshot
 
 corpus=${STUDY_CORPUS:-$study/corpus}
+if [[ -n ${STUDY_PREPARE_DEVICE:-} && ! -s $corpus/paired-plan.json ]]; then
+    # An end-to-end arm: this job first builds the circuits and compiles them for its own
+    # device. A resumed arm already has them.
+    read -ra prepare_args <<< "${STUDY_PREPARE_ARGS:-}"
+    study_prepare "$corpus" --device "$STUDY_PREPARE_DEVICE" "${prepare_args[@]}"
+fi
 runner=(srun --cpu-bind=cores uv run --no-project --active python -u
         "$study_code/run_precompiled.py" --orchestrator "$study/orchestrator" --corpus "$corpus")
 if [[ ${STUDY_REHEARSAL:-0} == 1 ]]; then runner+=(--simulate); fi

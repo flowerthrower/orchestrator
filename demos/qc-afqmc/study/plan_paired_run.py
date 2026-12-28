@@ -80,7 +80,7 @@ def main():
         devices = set(manifest["devices"])
         compilation = manifest.get("compilation")
         if args.offline and compilation is None:
-            compilation = "live-qdmi-eqe" if devices == {"eqe"} else "live-qdmi-paired"
+            compilation = f"live-qdmi-{next(iter(devices))}" if len(devices) == 1 else "live-qdmi-paired"
         if compilation == "live-qdmi-eqe" and devices == {"eqe"}:
             batch, shots = args.fixed_batch_size, args.shots_per_circuit
             if not batch or not 1 <= batch <= min(STUDY_BATCH_LIMIT, circuits) or circuits % batch:
@@ -90,10 +90,12 @@ def main():
                 raise ValueError("The complete EQE1 corpus must fit in one job at the requested shots per circuit")
             workload = dict(batch_size=batch, batch_sizes=[batch] * (circuits // batch), shots_per_circuit=shots,
                             jobs_per_device=circuits // batch, last_batch_size=batch, shots_per_device=circuits * shots)
-        elif compilation == "live-qdmi-paired" and devices == {"eqe", "emerald"}:
+        elif ((compilation == "live-qdmi-paired" and devices == {"eqe", "emerald"})
+              or (compilation == "live-qdmi-emerald" and devices == {"emerald"})):
+            # An Emerald arm that prepared for itself keeps the batches of the EQE1 arm it is compared with.
             workload = choose_workload(circuits, eqe_limits, args.shots_per_circuit, args.fixed_batch_size)
         else:
-            raise ValueError("Expected a live EQE1 or EQE1/Emerald corpus")
+            raise ValueError("Expected a live EQE1, Emerald or EQE1/Emerald corpus")
         if args.fixed_batch_size is not None:
             workload["batch_schedule_kind"] = "fixed"
         if args.offline:

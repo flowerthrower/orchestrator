@@ -16,10 +16,12 @@ Protocols:
   h3plus-recovery  8 H3+ circuits per device; the measurement is interrupted after its
                    second job is accepted and has to find that job again
   h2-eqe-full      2,000 H2 circuits on EQE1: batches of 100, then all in one job
-  h3plus-queued-smoke  16 H3+ circuits, measured as h3plus-queued-full measures
-  h3plus-queued-full   2,000 H3+ circuits, measurement only: on EQE1 and Emerald all 20
-                   batches of 100 are submitted before the first is collected, then
-                   EQE1 runs them once more as one job. The drivers wait in their own way.
+  h3plus-queued-smoke  16 H3+ circuits, run as h3plus-queued-full runs
+  h3plus-queued-full   2,000 H3+ circuits, no propagation. The EQE1 arm and the Emerald arm
+                   each run end to end in one job: build the circuits, compile them for
+                   that device, submit all 20 batches of 100, then collect them. EQE1
+                   then runs its circuits once more as one job. The drivers wait in
+                   their own way.
   smoke            the control, both smoke protocols and the recovery drill, each in
                    its own subdirectory
 A smoke protocol runs the code of its full protocol with small numbers.
@@ -135,6 +137,12 @@ case "$scale" in
         ;;
 esac
 
+# Where an arm's circuits are. An arm of a queued run prepares for its own device; the
+# single EQE1 job reuses what the EQE1 arm compiled.
+arm_corpus() {
+    if [[ $queued == 1 ]]; then echo "$pair/corpus-${1%-single}"; else echo "$pair/corpus"; fi
+}
+
 # The newest job submitted for a stage, and every job submitted for it.
 job_id() {
     awk -v stage="$1" '$1 == stage {split($2,id,";"); last=id[1]} END {if (last == "") exit 1; print last}' "$jobs"
@@ -194,6 +202,7 @@ export_settings() {
     export STUDY_CORPUS="$pair/corpus" STUDY_AWS_BACKEND=$aws_backend STUDY_MOLECULE=$molecule
     export STUDY_SOURCE_LOCK="$pair/sources.tsv" STUDY_REHEARSAL=$rehearsal
     export STUDY_BUILD_PLAN=1 STUDY_PREP_TRACE_CONTROL=0 STUDY_RECOVERY_DRILL=0
+    unset STUDY_PREPARE_DEVICE STUDY_PREPARE_ARGS
     if [[ $scale == recovery ]]; then export STUDY_RECOVERY_DRILL=1; fi
     if [[ $rehearsal == 1 ]]; then
         # No device is asked, so the planner gets limits that admit every smoke schedule.
@@ -270,7 +279,10 @@ if [[ $mode == plan || $mode == submit ]]; then
         if [[ $scale != control ]]; then
             printf '%s: %s batches of %s circuits, %s shots per circuit, per device.\n' "$protocol" "$((circuits / batch))" "$batch" "$shots"
             if [[ $single == 1 ]]; then printf 'EQE1 replay: one batch of %s circuits.\n' "$circuits"; fi
-            if [[ $queued == 1 ]]; then printf 'Every batch of an arm is submitted before its first is collected; the drivers wait in their own way.\n'; fi
+            if [[ $queued == 1 ]]; then
+                printf 'Each paired arm builds its circuits and compiles them for its own device in its measurement job.\n'
+                printf 'Every batch of an arm is submitted before its first is collected; the drivers wait in their own way.\n'
+            fi
             if [[ $propagation == 1 ]]; then printf 'Propagation: %s walkers, %s steps, %s\n' "$walkers" "$steps" "$layout"; fi
         fi
     fi
@@ -281,26 +293,39 @@ if [[ $mode == plan || $mode == submit ]]; then
     if [[ $scale != control && $rehearsal != 1 ]]; then prep_args+=(--defer-validation); fi
     if [[ $molecule == h3plus && $scale != control ]]; then prep_args+=(--one-step-trial); fi
     if [[ $scale == control ]]; then prep_args+=(--live-qdmi --molecule "$molecule" --aws-backend "$aws_backend"); fi
-    prep=$(submit prepare ${gres[@]+"${gres[@]}"} --cpus-per-task="$prep_cpus" --time="$prep_time" \
-        "$code/prepare.sbatch" "$study" "$STUDY_CORPUS" "${prep_args[@]}")
-    submitted+=("$prep")
+    prep=''
+    if [[ $queued != 1 ]]; then
+        prep=$(submit prepare ${gres[@]+"${gres[@]}"} --cpus-per-task="$prep_cpus" --time="$prep_time" \
+            "$code/prepare.sbatch" "$study" "$STUDY_CORPUS" "${prep_args[@]}")
+        submitted+=("$prep")
+    fi
 
     previous=$prep
     for arm in "${arms[@]}"; do
         backend=${arm%-single}
-        # Each paired arm follows preparation. The single EQE1 job follows the EQE1 batches.
+        # Each paired arm follows preparation, or prepares for itself in a queued run.
+        # The single EQE1 job follows the EQE1 batches.
         after=$prep
         if [[ $arm == eqe-single ]]; then after=$measure_eqe; fi
-        options=(--dependency="afterok:$after" --kill-on-invalid-dep=yes)
+        options=()
+        if [[ -n $after ]]; then options=(--dependency="afterok:$after" --kill-on-invalid-dep=yes); fi
         if [[ $backend == eqe && $rehearsal != 1 ]]; then options+=("${gres[@]}"); fi
+        arm_settings=(STUDY_CORPUS="$(arm_corpus "$arm")")
+        if [[ $queued == 1 && $arm != eqe-single ]]; then
+            # One compiler process beside the one that drives it.
+            options+=(--cpus-per-task=2)
+            arm_settings+=(STUDY_PREPARE_DEVICE="$backend" STUDY_PREPARE_ARGS="${prep_args[*]}")
+        fi
         if [[ $scale == control ]]; then
-            id=$(submit "$backend-control" "${options[@]}" --time="$measure_time" "$code/measure.sbatch" "$study" \
+            id=$(submit "$backend-control" ${options[@]+"${options[@]}"} --time="$measure_time" "$code/measure.sbatch" "$study" \
                 --trace-control "$backend" "$pair/control/$backend")
             submitted+=("$id")
             continue
         fi
         measurement_args "$arm"
-        measure=$(submit "$arm-measure" "${options[@]}" --time="$measure_time" "$code/measure.sbatch" "$study" "${measurement[@]}")
+        # The command substitution is a subshell: these settings reach this job alone.
+        measure=$(export "${arm_settings[@]}"
+                  submit "$arm-measure" ${options[@]+"${options[@]}"} --time="$measure_time" "$code/measure.sbatch" "$study" "${measurement[@]}")
         submitted+=("$measure")
         previous=$measure
         eval "measure_${arm//-/_}=\$measure"
@@ -324,7 +349,7 @@ fi
 [[ -f $jobs ]] || { echo "No submitted run in $pair" >&2; exit 1; }
 recorded=$(cat "$pair/protocol.txt")
 [[ $recorded == "$protocol" ]] || { echo "$pair was submitted as $recorded, not $protocol." >&2; exit 1; }
-if [[ -f $pair/corpus/paired-plan.json && $(grep -c offline_rehearsal "$pair/corpus/paired-plan.json") != 0 ]]; then rehearsal=1; fi
+if grep -qs offline_rehearsal "$pair"/corpus*/paired-plan.json; then rehearsal=1; fi
 drill_arms
 # Only the arms that were submitted. A rehearsal whose preparation failed leaves no plan to tell it by.
 submitted=()
@@ -338,7 +363,7 @@ if [[ $mode == resume ]]; then
     found=0
     for arm in "${arms[@]}"; do if [[ $arm == "$resume_arm" ]]; then found=1; fi; done
     ((found)) || { echo "$protocol has the arms: ${arms[*]}" >&2; exit 2; }
-    [[ -s $pair/corpus/paired-plan.json ]] || { echo "Preparation did not finish in $pair; submit a new run instead." >&2; exit 1; }
+    [[ -s $(arm_corpus "$resume_arm")/paired-plan.json ]] || { echo "Preparation did not finish in $pair; submit a new run instead." >&2; exit 1; }
     # What the arm still needs: nothing but propagation, the rest of an interrupted
     # measurement, or its whole measurement because an earlier job never let it start.
     need=measure
@@ -363,6 +388,7 @@ if [[ $mode == resume ]]; then
     fi
     echo "$resume_arm: submitting ${need/resume/the rest of the measurement} $([[ $need == propagate || $propagation == 0 ]] || echo 'and propagation')" >&2
     export_settings
+    export STUDY_CORPUS="$(arm_corpus "$resume_arm")"
     check_inputs
     # The jobs compare the sources with the record of the first submission; find a difference now.
     lock=$(study_source_lock) || { echo 'The sources are not at their pinned revisions.' >&2; exit 1; }

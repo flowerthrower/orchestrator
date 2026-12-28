@@ -30,6 +30,9 @@ EMERALD_SITES = (1, 2, 6, 5)
 H3_LADDER = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (0, 5), (1, 4))
 H3_EQE_SITES = ("QB48", "QB49", "QB50", "QB54", "QB53", "QB52")
 H3_EMERALD_SITES = (12, 13, 14, 22, 21, 20)
+# The operand order of each CZ of the ladder, in study wires, as EQE1 advertises it. Emerald takes
+# the same order, so a preparation for one device alone still yields the circuits of the other.
+H3_DIRECTED = ((0, 1), (2, 1), (2, 3), (4, 3), (4, 5), (0, 5), (4, 1))
 
 
 def digest(data):
@@ -253,7 +256,7 @@ def validate_prepared(output):
         raise ValueError(f"{archive}: native circuit archive hash mismatch")
     with archive.open("rb") as stream:
         circuits = qpy.load(stream)
-    width = len(manifest["devices"]["eqe"]["mapping"])
+    width = len(next(iter(manifest["devices"].values()))["mapping"])
     topology = {tuple(edge) for edge in manifest["common_connectivity"]}
     labels = [label for label in ("eqe", "emerald") if label in manifest["devices"]]
     for record, native in zip(manifest["native_circuits"], circuits, strict=True):
@@ -309,6 +312,8 @@ def main():
     parser.add_argument("--aws-backend", choices=("emerald", "none"), default="emerald",
                         help="Use none to prepare only the EQE1 H2 corpus")
     parser.add_argument("--aws-snapshot", "--emerald-snapshot", type=Path)
+    parser.add_argument("--device", choices=("eqe", "emerald"),
+                        help="Compile the H3+ circuits for this device alone, for an arm that prepares for itself")
     parser.add_argument("--live-qdmi", action="store_true", help="Read each live QDMI target and time paired compilations")
     parser.add_argument("--timing-baseline", action="store_true", help="Use the same live compiler path without detailed timers")
     parser.add_argument("--output", type=Path, required=True)
@@ -327,13 +332,16 @@ def main():
         os.environ.pop("QDMI_STUDY_AWS_SDK_TRACE", None)
     if args.molecule == "h3plus" and args.aws_backend != "emerald":
         parser.error("The H3+ study uses the paired EQE and Emerald hardware targets")
+    if args.device and args.molecule != "h3plus":
+        parser.error("--device selects one device of the H3+ study")
     if min(args.shadows, args.shots) < 1 or args.seed < 0:
         parser.error("shadows/shots must be positive and seed nonnegative")
     if args.live_qdmi and (args.eqe_snapshot or args.aws_snapshot):
         parser.error("--live-qdmi reads the selected compiler targets from their providers")
     if args.aws_backend == "none" and args.aws_snapshot:
         parser.error("--aws-snapshot requires an AWS backend")
-    if not args.live_qdmi and (not args.eqe_snapshot or (args.aws_backend != "none" and not args.aws_snapshot)):
+    needs_eqe, needs_aws = args.device != "emerald", args.aws_backend != "none" and args.device != "eqe"
+    if not args.live_qdmi and ((needs_eqe and not args.eqe_snapshot) or (needs_aws and not args.aws_snapshot)):
         parser.error("provide snapshots for the selected devices or --live-qdmi")
     from run_precompiled import terminate
 
@@ -385,6 +393,10 @@ def prepare(args, stack):
     targets = {"eqe": (args.eqe_snapshot, "iqm.default", ProgramFormat.IQM_JSON)}
     if args.aws_backend != "none":
         targets[args.aws_backend] = (args.aws_snapshot, "amazon.braket.iqm.emerald", ProgramFormat.QASM3)
+    if args.device:
+        targets = {args.device: targets[args.device]}
+    # The device whose compilation is archived as the native circuits.
+    primary = next(iter(targets))
     args.output.mkdir(parents=True, exist_ok=False)
     if args.live_qdmi and not args.timing_baseline:
         from run_precompiled import MeasurementCapture
@@ -428,14 +440,15 @@ def prepare(args, stack):
                       for item in op["loci"] if all(q in mapping for q in item["sites"])
                       and tuple(sorted(mapping.index(q) for q in item["sites"])) in topology)
         if h3:
+            directed = tuple(tuple(mapping[wire] for wire in edge) for edge in H3_DIRECTED)
             if label == "eqe":
                 edges = tuple(tuple(pairs[tuple(sorted(mapping[q] for q in edge))]["sites"]) for edge in topology)
+                if edges != directed:
+                    raise ValueError("EQE1 no longer advertises the CZ operand order the study fixes for both devices")
             else:
-                eqe = mappings["eqe"][0]
-                matched = tuple(tuple(mapping[eqe.index(q)] for q in edge) for edge in compile_targets["eqe"][1])
-                if not set(matched) <= set(edges):
+                if not set(directed) <= set(edges):
                     raise ValueError("Emerald lacks a matching directed CZ locus")
-                edges = matched
+                edges = directed
         compile_targets[label] = (tuple((q, names[q]) for q in mapping), edges, fmt.name, args.seed)
 
     compiler_cpus = {}
@@ -494,7 +507,7 @@ def prepare(args, stack):
             signed_permutation, source = prepare_shadow()
         source_ir = source.ir
         records.append({"index": index, "Q": signed_permutation.tolist()})
-        tasks = {label: (source_ir, settings, label == "eqe", not args.timing_baseline)
+        tasks = {label: (source_ir, settings, label == primary, not args.timing_baseline)
                  for label, settings in compile_targets.items()}
         futures = {label: submit_compilation(workers[label], task, label in captures)
                    for label, task in tasks.items()} if compiler_cpus else {}
@@ -523,7 +536,7 @@ def prepare(args, stack):
             print(f"Compiled {index + 1}/{args.shadows}", flush=True)
 
     with call("shared", "archive_native()"):
-        archive_native(args.output, reference_ir, records, compile_targets["eqe"], mappings["eqe"][0])
+        archive_native(args.output, reference_ir, records, compile_targets[primary], mappings[primary][0])
     for label, (snapshot, snapshot_bytes, fmt) in snapshots.items():
         mapping, _, metrics = mappings[label]
         sites = [site for site in snapshot["sites"] if site["index"] in mapping]
@@ -546,7 +559,8 @@ def prepare(args, stack):
             "python": sys.version, "core_distribution_record_sha256": digest(core_record.encode()) if core_record else None,
             "source_lock": Path(source_lock).read_text().splitlines() if source_lock else None,
         },
-        **({"compilation": "live-qdmi-eqe" if args.aws_backend == "none" else "live-qdmi-paired"} if args.live_qdmi else {}),
+        **({"compilation": f"live-qdmi-{args.device}" if args.device else
+            "live-qdmi-eqe" if args.aws_backend == "none" else "live-qdmi-paired"} if args.live_qdmi else {}),
         "shadows": args.shadows, "shots": args.shots, "seed": args.seed, "Q_save": [r["Q"] for r in records],
         "upstream_revision": revision, "core_revision": core_revision,
         "versions": {name: version(name) for name in ("mqt-core", "pennylane", "qiskit", "numpy")},

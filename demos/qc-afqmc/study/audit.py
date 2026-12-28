@@ -18,6 +18,34 @@ HTTP_EVENTS = {"eqe": {"cpr::Session::Get", "cpr::Session::Post"},
 TRANSFER_EVENTS = {"eqe": "http_transfer", "emerald": "curl_transfer_info"}
 
 
+def arm_corpus(pair, arm):
+    """An arm of a queued run prepared for its own device; the single EQE1 job reuses the EQE1 circuits."""
+    own = pair / f"corpus-{'eqe' if arm == 'eqe-single' else arm}"
+    return own if own.is_dir() else pair / "corpus"
+
+
+def same_circuits(corpora):
+    """Compare the circuits that separate preparations built from the same seed, in study wires."""
+    import numpy as np
+
+    manifests = [json.loads((corpus / "manifest.json").read_text()) for corpus in corpora]
+    first, largest = manifests[0], 0.0
+    for other in manifests[1:]:
+        if any(other[key] != first[key] for key in ("seed", "shadows", "shots", "Q_save", "common_connectivity")):
+            raise ValueError("the preparations differ in seed, circuit count, shots or shadow permutations")
+        for a, b in zip(first["native_circuits"], other["native_circuits"], strict=True):
+            if (a["measured"] != b["measured"] or len(a["gates"]) != len(b["gates"])
+                    or any(x[:2] != y[:2] for x, y in zip(a["gates"], b["gates"]))):
+                raise ValueError(f"the preparations compiled shadow {a['index']} to different gates")
+            for x, y in zip(a["gates"], b["gates"]):
+                if x[2]:
+                    largest = max(largest, float(np.max(np.abs(np.subtract(x[2], y[2])))))
+    if largest > 1e-9:
+        raise ValueError(f"gate angles of the preparations differ by up to {largest:.3g} rad")
+    return {"corpora": [corpus.name for corpus in corpora], "circuits": first["shadows"],
+            "largest_angle_difference_rad": largest}
+
+
 def audit_arm(pair, arm, manifest, manifest_hash, plan, shots, propagated=True):
     """Check that the accepted provider jobs cover the planned circuits exactly once."""
     backend = "eqe" if arm == "eqe-single" else arm
@@ -92,7 +120,7 @@ def timing_coverage(pair, arm, facts, layout, rehearsal, wire):
     """
     backend, run, pipeline, ids, total = (facts[key] for key in ("backend", "run", "pipeline", "ids", "total"))
     summary, result = facts.get("summary"), facts["result"]
-    corpus = pair / "corpus"
+    corpus = arm_corpus(pair, arm)
     measure_events = list(read_records(run / "measure.jsonl"))
     labels = {row.get("name", row["event"]) for row in measure_events}
     counts = [row["program_index"] for row in measure_events if row.get("name") == "job.get_counts()"]
@@ -134,6 +162,10 @@ def timing_coverage(pair, arm, facts, layout, rehearsal, wire):
             "rank-zero phases": {"load_shadows_chemistry_and_trials", "propagation_call_including_collectives",
                                  "validation_reduction_and_save_arrays"} <= summary.get("rank_zero_elapsed_ns", {}).keys(),
         })
+    if corpus.name == f"corpus-{arm}":
+        # An arm that prepares for itself: its timeline must hold every stage, in one job.
+        checks["preparation, compilation and measurement in one job"] = len(pipeline["jobs"]) == 1 and [
+            payload["label"] for payload in pipeline["jobs"][0]["attempts"][-1]["payloads"]] == ["compile", "plan", "srun"]
     sent = {row["first_program"] for row in measure_events if row["event"] == "submission_start"}
     checks["device state before every batch"] = sent <= {
         row.get("first_program") for row in measure_events if row["event"] == "device_availability"}
@@ -182,24 +214,31 @@ def main():
     parser.add_argument("pair", type=Path)
     parser.add_argument("arms", nargs="+")
     args = parser.parse_args()
-    pair, corpus = args.pair, args.pair / "corpus"
+    pair = args.pair
     protocol = (pair / "protocol.txt").read_text().strip()
     smoke = protocol.endswith("-smoke")
     recovery = protocol.endswith("-recovery")
-    plan = json.loads((corpus / "paired-plan.json").read_text())
-    rehearsal = bool(plan.get("offline_rehearsal"))
-    manifest_bytes = (corpus / "manifest.json").read_bytes()
-    manifest = json.loads(manifest_bytes)
-    manifest_hash = sha256(manifest_bytes).hexdigest()
+    # One corpus for the run, or one per device where every arm prepared for itself.
+    corpora = {}
+    for arm in args.arms:
+        corpus = arm_corpus(pair, arm)
+        if corpus not in corpora:
+            manifest_bytes = (corpus / "manifest.json").read_bytes()
+            corpora[corpus] = (json.loads(manifest_bytes), sha256(manifest_bytes).hexdigest(),
+                               json.loads((corpus / "paired-plan.json").read_text()))
+    rehearsal = any(plan.get("offline_rehearsal") for _, _, plan in corpora.values())
     layout = None
     # The paired protocols propagate and record their layout at submission; the others end with the measurement.
     propagated = (pair / "walker-layout.txt").is_file()
     if propagated:
         layout = dict(flag.lstrip("-").split("=") for flag in (pair / "walker-layout.txt").read_text().split())
         layout = {"nodes": int(layout["nodes"]), "ntasks": int(layout["ntasks"])}
-    report = {"protocol": protocol, "rehearsal": rehearsal, "manifest_sha256": manifest_hash, "arms": {}}
+    hashes = {corpus.name: manifest_hash for corpus, (_, manifest_hash, _) in corpora.items()}
+    report = {"protocol": protocol, "rehearsal": rehearsal,
+              "manifest_sha256": next(iter(hashes.values())) if len(hashes) == 1 else hashes, "arms": {}}
     failed = False
     for arm in args.arms:
+        manifest, manifest_hash, plan = corpora[arm_corpus(pair, arm)]
         try:
             facts = audit_arm(pair, arm, manifest, manifest_hash, plan, plan["shots_per_circuit"], propagated)
             entry = {"circuits": facts["total"], "shots": plan["shots_per_circuit"] * facts["total"],
@@ -242,16 +281,30 @@ def main():
             failed = True
             report["arms"][arm] = {"error": f"{type(error).__name__}: {error}"}
             print(f"{arm}: {type(error).__name__}: {error}", file=sys.stderr)
-    if manifest.get("validation") == "post-run":
+    audits = {}
+    for corpus, (manifest, _, _) in corpora.items():
+        if manifest.get("validation") != "post-run":
+            continue
         try:
-            report["payload_audit"] = validate_prepared(corpus)
-            write_json(corpus / "validation.json", report["payload_audit"])
+            audits[corpus.name] = validate_prepared(corpus)
+            write_json(corpus / "validation.json", audits[corpus.name])
             print(f"Post-run audit verified payloads and readout mappings for "
-                  f"{report['payload_audit']['verified_circuits']} circuits.")
+                  f"{audits[corpus.name]['verified_circuits']} circuits in {corpus.name}.")
         except (OSError, KeyError, ValueError) as error:
             failed = True
-            report["payload_audit"] = {"error": f"{type(error).__name__}: {error}"}
-            print(f"payload audit: {error}", file=sys.stderr)
+            audits[corpus.name] = {"error": f"{type(error).__name__}: {error}"}
+            print(f"payload audit of {corpus.name}: {error}", file=sys.stderr)
+    if audits:
+        report["payload_audit"] = next(iter(audits.values())) if len(corpora) == 1 else audits
+    if len(corpora) > 1:
+        try:
+            report["same_circuits"] = same_circuits(list(corpora))
+            print(f"The separate preparations built the same {report['same_circuits']['circuits']} circuits "
+                  f"(largest angle difference {report['same_circuits']['largest_angle_difference_rad']:.1e} rad).")
+        except (OSError, KeyError, ValueError) as error:
+            failed = True
+            report["same_circuits"] = {"error": f"{type(error).__name__}: {error}"}
+            print(f"circuit comparison: {error}", file=sys.stderr)
     write_json(pair / "audit.json", report)
     return 1 if failed else 0
 
