@@ -160,7 +160,7 @@ build() {
     sdk="$study/providers/aws-sdk-cpp"
     sdk_revision=$(git -C "$sdk" rev-parse HEAD)
     cd "$study/orchestrator"
-    timed 'build environment' uv sync --locked --all-packages --no-dev --python 3.14
+    timed 'build environment' uv sync --locked --package qc-afqmc --python 3.14
     timed 'build iqm-qdmi' uv pip install --python .venv/bin/python --no-deps \
         "iqm-qdmi @ git+file://$study/providers/iqm@$iqm"
     timed 'build amazon-braket-qdmi' uv pip install --python .venv/bin/python --no-deps \
