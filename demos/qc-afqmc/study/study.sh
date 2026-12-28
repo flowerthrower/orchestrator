@@ -326,6 +326,12 @@ recorded=$(cat "$pair/protocol.txt")
 [[ $recorded == "$protocol" ]] || { echo "$pair was submitted as $recorded, not $protocol." >&2; exit 1; }
 if [[ -f $pair/corpus/paired-plan.json && $(grep -c offline_rehearsal "$pair/corpus/paired-plan.json") != 0 ]]; then rehearsal=1; fi
 drill_arms
+# Only the arms that were submitted. A rehearsal whose preparation failed leaves no plan to tell it by.
+submitted=()
+for arm in "${arms[@]}"; do
+    if grep -q "^$arm-measure[[:space:]]" "$jobs"; then submitted+=("$arm"); fi
+done
+if ((${#submitted[@]})); then arms=("${submitted[@]}"); fi
 
 if [[ $mode == resume ]]; then
     [[ $scale != control && $scale != recovery ]] || { echo "$protocol is a short test: submit it again as a new run instead." >&2; exit 2; }

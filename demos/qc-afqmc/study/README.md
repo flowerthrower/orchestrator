@@ -45,6 +45,10 @@ longer reads their count files and controls.
   the newest releases.
 - **Installer.** The environment installs the demo's `runtime` dependency group,
   which upstream introduced.
+- **PennyLane.** Upstream's lock file now holds 0.46.0.dev46, which removed
+  `QuantumTape.expand`. The preparation decomposes the double excitations itself;
+  the circuits are byte-identical to those from 0.45.1.
+- **Report.** A report lists only the arms that were submitted.
 - **Protocols added.** `h3plus-queued-smoke` and `h3plus-queued-full`: every batch
   of an arm is submitted before the first is collected, the drivers wait in their
   own way, EQE1 runs the corpus once more as one job, and nothing is propagated.
