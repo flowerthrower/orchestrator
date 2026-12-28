@@ -21,7 +21,6 @@ import time
 
 from plan_paired_run import STUDY_BATCH_LIMIT
 
-CORE_VERSION = "4.3.0"
 QDMI_VERSION = "1.4.1"
 POLL_INTERVAL_SECONDS = 1
 # A status query may fail for this long before the batch is given up. The job stays accepted.
@@ -42,6 +41,8 @@ def locked_sources(path=SOURCES_LOCK):
     return sources
 
 
+# MQT Core is built from this commit of its repository; the installer puts it in place of the release.
+_, CORE_VERSION, CORE, _ = locked_sources()["mqt-core"]
 BRAKET_PROVIDER = locked_sources()["amazon-braket-qdmi"][:3]
 PROVIDERS = {
     "eqe": locked_sources()["iqm-qdmi"][:3],

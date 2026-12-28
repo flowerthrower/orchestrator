@@ -275,7 +275,7 @@ if [[ $mode == plan || $mode == submit ]]; then
         trap cancel_chain ERR
     else
         printf 'STUDY_CORPUS=%q STUDY_BUILD_PLAN=%s STUDY_AWS_BACKEND=%s STUDY_MOLECULE=%s STUDY_REHEARSAL=%s\n' \
-            "$STUDY_CORPUS" "$STUDY_BUILD_PLAN" "$STUDY_AWS_BACKEND" "$STUDY_MOLECULE" "$STUDY_REHEARSAL"
+            "$(arm_corpus ARM)" "$STUDY_BUILD_PLAN" "$STUDY_AWS_BACKEND" "$STUDY_MOLECULE" "$STUDY_REHEARSAL"
         if [[ $scale != control ]]; then
             printf '%s: %s batches of %s circuits, %s shots per circuit, per device.\n' "$protocol" "$((circuits / batch))" "$batch" "$shots"
             if [[ $single == 1 ]]; then printf 'EQE1 replay: one batch of %s circuits.\n' "$circuits"; fi
@@ -325,6 +325,7 @@ if [[ $mode == plan || $mode == submit ]]; then
         measurement_args "$arm"
         # The command substitution is a subshell: these settings reach this job alone.
         measure=$(export "${arm_settings[@]}"
+                  if [[ $mode == plan && $queued == 1 ]]; then printf '%s settings: %s\n' "$arm-measure" "${arm_settings[*]}" >&3; fi
                   submit "$arm-measure" ${options[@]+"${options[@]}"} --time="$measure_time" "$code/measure.sbatch" "$study" "${measurement[@]}")
         submitted+=("$measure")
         previous=$measure

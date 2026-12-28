@@ -51,6 +51,7 @@ study_runtime() {
 # The checkout directory of a provider package named in sources.lock.
 study_provider_dir() {
     case "$1" in
+        mqt-core) echo providers/core ;;
         iqm-qdmi) echo providers/iqm ;;
         amazon-braket-qdmi) echo providers/braket ;;
         aws-sdk-cpp) echo providers/aws-sdk-cpp ;;

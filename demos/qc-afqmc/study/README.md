@@ -9,7 +9,7 @@ shape, device addresses) and starts `study.sh`; nothing in this directory names 
 | `install.sh` | Fetch the providers of `sources.lock` and build the environment; phases are timed |
 | `study.sh` | Driver: `preflight`, `plan`, `submit`, `report`, `resume` for every protocol |
 | `preflight.sh`, `preflight.sbatch`, `preflight_probe.py` | Site checks and two short test jobs; no quantum job unless `STUDY_PREFLIGHT_EQE_JOBS=1` asks whether EQE1 waits between jobs |
-| `prepare.sbatch`, `prepare_paired.py`, `plan_paired_run.py` | Compile one corpus for both devices and fix the batch plan |
+| `prepare.sbatch`, `prepare_paired.py`, `plan_paired_run.py` | Compile one corpus for both devices, or for one device inside an arm of a queued run, and fix the batch plan |
 | `measure.sbatch`, `run_precompiled.py`, `submit_stage.py` | Submit the prepared payloads, wait, save the raw counts of each batch in one file, resume. One batch at a time with a status query per second, or (`h3plus-queued-*`) every batch first and the driver's own wait |
 | `propagate.sbatch`, `walker-layout.sh`, `propagation_progress.py` | MPI propagation with `../run.py`, its walker checkpoints and its node layout; progress and speed per node of a running job |
 | `trace_control.py`, `verify_wire.py` | Traced-against-untraced control and the outgoing-payload check |
@@ -37,6 +37,21 @@ longer reads their count files and controls.
 
 28 December 2026:
 
+- **MQT Core from main.** `sources.lock` names a commit of MQT Core's main branch
+  (4.3.1.dev0, after release 4.3.0). The installer builds it from source against
+  the compiler SDK 23.1.8 and puts it in place of the release the lock file names.
+  Preparation and measurement refuse any other build.
+- **Queued arms run end to end.** In `h3plus-queued-smoke` and `h3plus-queued-full`
+  the EQE1 arm and the Emerald arm no longer share a preparation job. Each builds
+  the circuits, compiles them for its own device (`prepare_paired.py --device`),
+  fixes the batch plan, submits and collects in one job, with the stages `compile`,
+  `plan` and `srun` in its stage marks. The circuits are in `corpus-eqe` and
+  `corpus-emerald`. The single EQE1 job reuses `corpus-eqe`. The audit checks that
+  both preparations built the same circuits (`same_circuits` in `audit.json`).
+- **CZ operand order.** The order of the operands of each CZ of the H₃⁺ ladder is
+  now a constant (`H3_DIRECTED`). Before, a paired preparation read it from the
+  EQE1 target and gave Emerald the same. The constant is the order EQE1 advertised
+  in every run so far; preparation stops if EQE1 advertises another.
 - **Versions.** Orchestrator main of that day (newer locked Python packages) and
   Amazon Braket QDMI main after 1.5.0 (1.5.1.dev0), which reads a program set's
   results from S3 while the task still runs. The driver records the listing

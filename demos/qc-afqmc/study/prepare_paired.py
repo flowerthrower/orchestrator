@@ -20,10 +20,9 @@ import sys
 from time import perf_counter_ns
 from urllib.parse import unquote, urlparse
 
+from run_precompiled import CORE, CORE_VERSION
+
 DEMO = Path(__file__).resolve().parent.parent
-# The release is installed from PyPI. The commit is the release tag, for a build from source.
-CORE = "95c0816a2a7c016f144bbbe5dc893be3de513a67"
-CORE_VERSION = "4.3.0"
 CYCLE = ((0, 1), (1, 2), (2, 3), (0, 3))
 EQE_SITES = ("QB48", "QB49", "QB53", "QB52")
 EMERALD_SITES = (1, 2, 6, 5)
@@ -381,8 +380,8 @@ def prepare(args, stack):
             raise ValueError("Installed Core provenance does not match --core-source")
         core_revision = subprocess.check_output(
             ["git", "-C", str(core_source), "rev-parse", "HEAD"], text=True).strip()
-    if provenance and core_revision != CORE:
-        raise ValueError(f"Expected Core source at {CORE}; provenance reports {core_revision!r}")
+    if core_revision != CORE:
+        raise ValueError(f"Expected MQT Core built from {CORE}; the installed package reports {core_revision!r}")
 
     topology = H3_LADDER if h3 else CYCLE
     width = 6 if h3 else 4

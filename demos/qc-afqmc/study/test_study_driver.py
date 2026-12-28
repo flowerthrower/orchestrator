@@ -126,12 +126,19 @@ class StudyDriverTests(unittest.TestCase):
             for protocol, circuits in (("h3plus-queued-smoke", 16), ("h3plus-queued-full", 2000)):
                 with self.subTest(protocol=protocol):
                     jobs, text = plan(tmp, protocol)
-                    self.assertEqual(list(jobs), ["prepare", "eqe-measure", "emerald-measure", "eqe-single-measure"])
-                    self.assertIn(f"--shadows {circuits} --shots 100 --defer-validation --one-step-trial", jobs["prepare"])
+                    # No shared preparation: each paired arm prepares for its own device in its own job.
+                    self.assertEqual(list(jobs), ["eqe-measure", "emerald-measure", "eqe-single-measure"])
                     self.assertNotIn("Propagation", text)
                     self.assertIn("submitted before its first is collected", text)
                     for arm in ("eqe", "emerald"):
-                        self.assertIn("--dependency=afterok:prepare --kill-on-invalid-dep=yes", jobs[arm + "-measure"])
+                        self.assertNotIn("--dependency", jobs[arm + "-measure"])
+                        self.assertIn("--cpus-per-task=2", jobs[arm + "-measure"])
+                        self.assertIn(f"{arm}-measure settings: STUDY_CORPUS={Path(tmp).resolve()}/site/runs/new/corpus-{arm} "
+                                      f"STUDY_PREPARE_DEVICE={arm} STUDY_PREPARE_ARGS=--shadows {circuits} --shots 100 "
+                                      "--defer-validation --one-step-trial\n", text)
+                    # The single job reuses the circuits of the EQE1 arm and prepares nothing.
+                    self.assertIn(f"eqe-single-measure settings: STUDY_CORPUS={Path(tmp).resolve()}/site/runs/new/corpus-eqe\n", text)
+                    self.assertNotIn("--cpus-per-task", jobs["eqe-single-measure"])
                     # The single job waits for the EQE1 batches alone, not for Emerald.
                     self.assertIn("--dependency=afterok:eqe-measure --kill-on-invalid-dep=yes", jobs["eqe-single-measure"])
                     self.assertIn("--eqe-single-batch", jobs["eqe-single-measure"])
@@ -145,7 +152,12 @@ class StudyDriverTests(unittest.TestCase):
             self.assertNotIn("--submit-first", "".join(jobs.values()))
             self.assertNotIn("--waiting", "".join(jobs.values()))
             jobs, text = plan(tmp, "h3plus-queued-smoke", STUDY_REHEARSAL="1")
-            self.assertEqual(list(jobs), ["prepare", "eqe-measure", "eqe-single-measure"])
+            self.assertEqual(list(jobs), ["eqe-measure", "eqe-single-measure"])
+            # The paired protocols keep their shared preparation job.
+            jobs, text = plan(tmp, "h3plus-smoke")
+            self.assertEqual(list(jobs)[:3], ["prepare", "eqe-measure", "emerald-measure"])
+            self.assertNotIn("settings:", text)
+            self.assertIn("--dependency=afterok:prepare --kill-on-invalid-dep=yes", jobs["eqe-measure"])
 
     def test_production_layout_uses_the_fewest_nodes_for_the_fewest_waves(self):
         with TemporaryDirectory() as tmp:

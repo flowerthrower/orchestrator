@@ -14,8 +14,7 @@ export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$study/logs" "$study/providers"
 marks="$study/logs/install.tsv"
 branch=study/beast-afqmc
-# MQT Core 4.3.0 comes as a wheel from PyPI for glibc 2.28 and newer. Only an older system
-# builds it from source, against this compiler SDK.
+# MQT Core is built from the commit of its main branch in sources.lock, against this compiler SDK.
 mlir_version=23.1.8
 mlir_url=https://github.com/munich-quantum-software/portable-mlir-toolchain/releases/download/2026.12.21/llvm-mlir_llvmorg-23.1.8_x86_64-unknown-linux-gnu_noassert.tar.zst
 mlir_sha256=7b46ca4ba874b1543511564d8cc6922243be81867d09734c9a8990acc6d647a8
@@ -90,14 +89,6 @@ sources() {
     echo "Sources are in place. Build next, inside a CPU allocation: bash -l ./install.sh build" >&2
 }
 
-# The wheels of MQT Core are built for glibc 2.28 and newer on x86-64 and ARM64.
-wheel_fits() {
-    local libc
-    libc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || return 1
-    [[ $(uname -m) =~ ^(x86_64|aarch64)$ && $libc == glibc\ * ]] || return 1
-    [[ $(printf '%s\n' 2.28 "${libc#glibc }" | sort -V | head -n 1) == 2.28 ]]
-}
-
 mlir_root="$HOME/.local/opt/llvm-mlir"
 compiler_sdk() {
     local root=$mlir_root sdk
@@ -124,9 +115,9 @@ installed() {
     (cd "$study_code" && "$study/orchestrator/.venv/bin/python" - << 'PY'
 import json
 from importlib.metadata import distribution
-from run_precompiled import PROVIDERS
+from run_precompiled import CORE, CORE_VERSION, PROVIDERS
 
-for name, version, revision in PROVIDERS.values():
+for name, version, revision in (("mqt-core", CORE_VERSION, CORE), *PROVIDERS.values()):
     found = distribution(name)
     source = json.loads(found.read_text("direct_url.json") or "{}")
     if found.version != version or source.get("vcs_info", {}).get("commit_id") != revision:
@@ -137,7 +128,7 @@ PY
 }
 
 build() {
-    local iqm braket sdk sdk_revision ssl_prefix curl_prefix
+    local core iqm braket sdk sdk_revision ssl_prefix curl_prefix
     : "${SLURM_CPUS_PER_TASK:?Run the build in an allocation: srun -p $STUDY_PARTITION -N1 -n1 -c8 --mem=16G -t 02:00:00 bash -l ./install.sh build}"
     need_uv
     timed 'build sources pinned' study_source_lock > /dev/null
@@ -149,18 +140,20 @@ build() {
         export CMAKE_PREFIX_PATH="$ssl_prefix:$curl_prefix${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
     fi
     export CMAKE_BUILD_PARALLEL_LEVEL="$SLURM_CPUS_PER_TASK"
-    if wheel_fits; then
-        echo "MQT Core comes as a wheel: $(getconf GNU_LIBC_VERSION)" >&2
-    elif [[ -z ${MLIR_DIR:-} && -z ${LLVM_DIR:-} ]]; then
+    if [[ -z ${MLIR_DIR:-} && -z ${LLVM_DIR:-} ]]; then
         timed 'build compiler sdk' compiler_sdk
         export LLVM_DIR="$mlir_root/$mlir_version/lib/cmake/llvm" MLIR_DIR="$mlir_root/$mlir_version/lib/cmake/mlir"
     fi
+    core=$(git -C "$study/providers/core" rev-parse HEAD)
     iqm=$(git -C "$study/providers/iqm" rev-parse HEAD)
     braket=$(git -C "$study/providers/braket" rev-parse HEAD)
     sdk="$study/providers/aws-sdk-cpp"
     sdk_revision=$(git -C "$sdk" rev-parse HEAD)
     cd "$study/orchestrator"
     timed 'build environment' uv sync --locked --package qc-afqmc --python 3.14
+    # The lock names the release of MQT Core; the study replaces it with the locked commit of main.
+    timed 'build mqt-core' uv pip install --python .venv/bin/python --no-deps \
+        --reinstall-package mqt-core --no-binary mqt-core "mqt-core @ git+file://$study/providers/core@$core"
     timed 'build iqm-qdmi' uv pip install --python .venv/bin/python --no-deps \
         "iqm-qdmi @ git+file://$study/providers/iqm@$iqm"
     timed 'build amazon-braket-qdmi' uv pip install --python .venv/bin/python --no-deps \

@@ -14,7 +14,8 @@ from mqt.core.mlir import QCProgram
 from qiskit import QuantumCircuit
 
 from plan_paired_run import choose_workload
-from prepare_paired import H3_EQE_SITES, H3_EMERALD_SITES, H3_LADDER, archive_native, compile_in_worker, submit_compilation, validate_prepared
+from prepare_paired import (H3_DIRECTED, H3_EQE_SITES, H3_EMERALD_SITES, H3_LADDER, archive_native, compile_in_worker,
+                            fixed_mapping, submit_compilation, validate_prepared)
 from verify_wire import verify, verify_emerald
 
 
@@ -36,6 +37,18 @@ class H3CompilationTests(unittest.TestCase):
         self.assertLessEqual(start, spans[0][1])
         self.assertLessEqual(spans[-1][2], end)
         self.assertLessEqual(end, collected)
+
+    def test_both_devices_offer_the_fixed_cz_operand_order(self):
+        # An arm that prepares for one device alone relies on this order instead of reading it from EQE1.
+        self.assertEqual({tuple(sorted(edge)) for edge in H3_DIRECTED}, set(H3_LADDER))
+        for label in ("eqe", "emerald"):
+            snapshot = json.loads((Path(__file__).parent / "rehearsal" / f"{label}-snapshot.json").read_text())
+            mapping, pairs, _ = fixed_mapping(snapshot, label, "h3plus")
+            directed = [tuple(mapping[wire] for wire in edge) for edge in H3_DIRECTED]
+            offered = {tuple(item["sites"]) for op in snapshot["operations"] if op["name"] == "cz" for item in op["loci"]}
+            self.assertLessEqual(set(directed), offered)
+            if label == "eqe":
+                self.assertEqual(directed, [tuple(pairs[tuple(sorted(edge))]["sites"]) for edge in directed])
 
     def test_fixed_plan_keeps_batch_and_shot_counts(self):
         eqe = dict(max_circuits=2000, max_shots_per_job=200000, max_shots_per_circuit=100)
