@@ -479,11 +479,10 @@ def prepare(args, stack):
             apply_gaussian_givens(angles, schedule)
             apply_pauli_layer(paulis)
             qml.counts()
-        # Only the double excitations are decomposed. Written out, because PennyLane removed
-        # QuantumTape.expand after 0.45; the circuits are the same on both.
-        operations = [part for op in tape.operations
-                      for part in (op.decomposition() if op.name == "DoubleExcitation" else [op])]
-        tape = qml.tape.QuantumScript(operations, tape.measurements, shots=tape.shots)
+        # Only the double excitations are decomposed. PennyLane removed QuantumTape.expand
+        # after 0.45; its decompose transform gives the same circuits.
+        (tape,), _ = qml.transforms.decompose(
+            tape, stopping_condition=lambda op: op.name != "DoubleExcitation", max_expansion=10)
         return signed_permutation, QCProgram.from_pennylane(tape, wires=range(width))
 
     records, reference_ir = [], []
