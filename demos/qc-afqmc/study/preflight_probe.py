@@ -16,6 +16,7 @@ Only `pause` submits quantum jobs, and only when asked for. No credential is eve
 
 import base64
 import json
+import math
 import os
 import socket
 import sys
@@ -182,8 +183,13 @@ def pause(jobs=4, spacing=25.0, limit=30.0, device=None, sleep=time.sleep):
             device = builtin_driver.open_device(
                 "iqm.default", base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
                 token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
-        qubit = next(name for name in (site.name() for site in device.sites()) if name)
+        # One native gate and a measurement on the first qubit of the study's layout, in the
+        # form of the study's own programs. EQE1 failed a program of a measurement alone.
+        qubit = "QB48"
+        if qubit not in {site.name() for site in device.sites()}:
+            raise RuntimeError(f"{qubit} is not a qubit of this device")
         program = json.dumps({"name": "main", "instructions": [
+            {"name": "prx", "locus": [qubit], "args": {"angle": math.pi / 2, "phase": 0.0}},
             {"name": "measure", "locus": [qubit], "args": {"key": "c_1_0_0"}}]})
         began = time.monotonic()
         seconds = []
@@ -191,8 +197,12 @@ def pause(jobs=4, spacing=25.0, limit=30.0, device=None, sleep=time.sleep):
             sleep(max(0.0, began + index * spacing - time.monotonic()))
             start = time.monotonic()
             job = device.submit_job([program], ProgramFormat.IQM_JSON, num_shots=10)
-            if not job.wait(600) or job.check() != Job.Status.DONE:
+            if not job.wait(600):
                 print(f"pause: job {index + 1} of {jobs} did not finish within ten minutes: EQE1 is not serving jobs now")
+                return 1
+            if (status := job.check()) != Job.Status.DONE:
+                print(f"pause: job {index + 1} of {jobs} ended as {status.name} after "
+                      f"{time.monotonic() - start:.1f} s: EQE1 did not run it; see its message in this log")
                 return 1
             seconds.append(time.monotonic() - start)
     except Exception as error:  # noqa: BLE001 - a probe that cannot run says nothing about the device

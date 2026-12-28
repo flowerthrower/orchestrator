@@ -1,5 +1,6 @@
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -236,11 +237,11 @@ class StudyDriverTests(unittest.TestCase):
         from preflight_probe import pause
 
         class Site:
-            name = staticmethod(lambda: "QB7")
+            name = staticmethod(lambda: "QB48")
 
         class Device:
-            def __init__(self, clock, waits):
-                self.clock, self.waits, self.programs = clock, list(waits), []
+            def __init__(self, clock, waits, status=Job.Status.DONE):
+                self.clock, self.waits, self.programs, self.status = clock, list(waits), [], status
 
             sites = staticmethod(lambda: [Site])
 
@@ -254,7 +255,7 @@ class StudyDriverTests(unittest.TestCase):
                         device.clock[0] += device.waits.pop(0)
                         return True
 
-                    check = staticmethod(lambda: Job.Status.DONE)
+                    check = staticmethod(lambda: device.status)
                 return Sent
 
         import io
@@ -272,7 +273,16 @@ class StudyDriverTests(unittest.TestCase):
                 self.assertIn(words, text.getvalue())
                 self.assertEqual(len(device.programs), 4)
                 self.assertEqual(device.programs[0], ({"name": "main", "instructions": [
-                    {"name": "measure", "locus": ["QB7"], "args": {"key": "c_1_0_0"}}]}, 10))
+                    {"name": "prx", "locus": ["QB48"], "args": {"angle": math.pi / 2, "phase": 0.0}},
+                    {"name": "measure", "locus": ["QB48"], "args": {"key": "c_1_0_0"}}]}, 10))
+
+        # A job that the device ends as failed is not reported as a ten-minute wait.
+        clock, text = [0.0], io.StringIO()
+        device = Device(clock, [3], Job.Status.FAILED)
+        with mock.patch("preflight_probe.time.monotonic", lambda: clock[0]), redirect_stdout(text):
+            self.assertEqual(pause(device=device, sleep=lambda seconds: None), 1)
+        self.assertIn("ended as FAILED after 3.0 s", text.getvalue())
+        self.assertNotIn("ten minutes", text.getvalue())
 
         class Broken:
             sites = staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("no session")))
