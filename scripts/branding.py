@@ -9,7 +9,7 @@
 
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["fonttools==4.68.0"]
+# dependencies = ["fonttools==4.69.1"]
 # ///
 
 """Generate compact vector lockups while embedding the MQSC SVG byte for byte."""
