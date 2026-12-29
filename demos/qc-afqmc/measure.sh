@@ -13,6 +13,7 @@
 #SBATCH --mem=2G
 #SBATCH --time=00:30:00
 #SBATCH --partition=quantum
+#SBATCH --no-requeue
 #SBATCH --licenses=mqt.ddsim.default:1
 #SBATCH --output=results/measure-%j.out
 

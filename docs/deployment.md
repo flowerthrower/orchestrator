@@ -100,7 +100,7 @@ still determine authorization.
 
 ## Existing clusters
 
-Build Slurm 26.11.1 with Lua support using the supplied Spack recipe. Install
+Build Slurm 26.11.2 with Lua support using the supplied Spack recipe. Install
 the MQT Core and QDMI environment on the QANs and the bounded QDMI probe on the
 controller. Slurm loads
 [the HRES Lua script](https://slurm.schedmd.com/hres.html#hres_lua) on both the

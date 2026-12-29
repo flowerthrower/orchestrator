@@ -16,7 +16,7 @@ class Slurm(BaseSlurm):
     """Slurm with the HRES Lua plugin and per-node layer reporting."""
 
     git = "https://github.com/SchedMD/slurm.git"
-    version("26-11-1-1", commit="f7bde5ea1a9518d94e0db3135b365b22792eaf18")
+    version("26-11-2-1", commit="f1e6ad797891bca80baa6a88403725d6ce1cee55")
     depends_on("lua@5.4:")
     depends_on("libyaml")
 
