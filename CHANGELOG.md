@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning].
 
 ### Changed
 
+- 🔬 Run the H₃⁺ study independently on EQE1 and Emerald, collect results from
+  up to eight jobs in parallel and replay EQE1 in 20 batches of 100. Separate
+  classical propagation and retire the sequential H₂ and H₃⁺ protocols.
+  ([study PR #1](https://github.com/flowerthrower/orchestrator/pull/1))
+  ([**@burgholzer**])
 - ⬆️ Deploy [Slurm 26.11.2] with security fixes for job launches, accounting,
   and Lua. QC-AFQMC requests no automatic requeue for measurement jobs to avoid
   duplicate submissions after node failures. ([#51]) ([**@burgholzer**])
@@ -17,10 +22,12 @@ This project adheres to [Semantic Versioning].
 
 ### Added
 
-- Record MPI trajectory times and rank-zero broadcast and gather durations
-  when the [AFQMC demo](demos/qc-afqmc/qmc.py) runs with `AFQMC_WALKER_TIMINGS`.
-- Replay the H₃⁺ study's measured shadows in their saved molecular-orbital
-  basis with MPI walker streams indexed independently of the rank count.
+- Record MPI trajectory times and rank-zero broadcast and gather durations when
+  the
+  [AFQMC demo](https://github.com/flowerthrower/orchestrator/blob/72fceb0995113dab67f534e6bb40ac4810228d07/demos/qc-afqmc/qmc.py)
+  runs with `AFQMC_WALKER_TIMINGS`.
+- Replay the H₃⁺ study's measured shadows in their saved molecular-orbital basis
+  with MPI walker streams indexed independently of the rank count.
 
 ### Changed
 

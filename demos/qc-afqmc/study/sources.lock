@@ -1,6 +1,5 @@
 # Sources built from a commit for this study revision: package, version, commit, repository.
-# MQT Core is the main branch of 28 December 2026, after release 4.3.0.
-mqt-core	4.3.1.dev0	a1b7b3a7ef597b455448befe996fb2f68e52e3a7	https://github.com/munich-quantum-toolkit/core.git
-iqm-qdmi	1.7.0	f358e020bb6ae57a221b9917a718322b49ed4f72	https://github.com/flowerthrower/QDMI-on-IQM.git
-amazon-braket-qdmi	1.5.1.dev0	431c32fb7c20d2c13b2c2181fee6d1ad29da35d5	https://github.com/flowerthrower/amazon-braket-qdmi-device.git
-aws-sdk-cpp	1.11.949	c34f896b915adb7e46a7763bc2b2843226a40c2e	https://github.com/flowerthrower/aws-sdk-cpp.git
+mqt-core	4.3.1.dev0	7f33057633ea26521ec20bd461e94a9b16b7a824	https://github.com/munich-quantum-toolkit/core.git
+iqm-qdmi	1.7.1.dev0	96e864be9d36b551fab0a6a8d7ae3fc8fd9e125e	https://github.com/flowerthrower/QDMI-on-IQM.git
+amazon-braket-qdmi	1.5.1.dev0	2135d2bd33aa67214f18d68482b5322b3aed32b0	https://github.com/munich-quantum-software/amazon-braket-qdmi-device.git
+aws-sdk-cpp	1.11.959	08083fb5ae2aa23c36961dc86a57a20d89aae7f4	https://github.com/flowerthrower/aws-sdk-cpp.git

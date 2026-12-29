@@ -1,6 +1,15 @@
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
+# shellcheck shell=bash
 # Shared by the study driver and its batch scripts. The caller sets $study to the site
 # directory (site.env, orchestrator/, providers/, runs/, logs/) and sources site.env first.
-study_code="$study/orchestrator/demos/qc-afqmc/study"
+study_code="${study:?Pass the study directory}/orchestrator/demos/qc-afqmc/study"
 
 # Load modules of this site and make sure that each one is really there: some module
 # systems report success for a name they do not know, and their shell functions do not
@@ -8,6 +17,7 @@ study_code="$study/orchestrator/demos/qc-afqmc/study"
 study_modules() {
     local name nounset=0 status=0 loaded
     case $- in *u*) nounset=1; set +u ;; esac
+    # shellcheck source=/dev/null
     { source "$STUDY_MODULE_INIT" && module use -p "$STUDY_MODULE_PATH" && module load "$@"; } || status=$?
     loaded=$(module -t list 2>&1) || true
     if ((nounset)); then set -u; fi
@@ -44,6 +54,7 @@ study_runtime() {
     if [[ ! -r $study/orchestrator/.venv/bin/activate ]]; then
         echo 'orchestrator/.venv is missing: run install.sh build.' >&2; return 1
     fi
+    # shellcheck source=/dev/null
     source "$study/orchestrator/.venv/bin/activate" || return 1
     export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 }
@@ -71,7 +82,7 @@ study_clean_checkout() {
 
 # Pin the sources used by jobs that can spend hours waiting in the queue.
 study_source_lock() {
-    local repo revision expected package version url directory
+    local repo revision expected package version directory
     for repo in orchestrator orchestrator/demos/qc-afqmc/upstream; do
         study_clean_checkout "$repo" --ignore-submodules=untracked || return 1
         revision=$(git -C "$study/$repo" rev-parse HEAD) || return 1
@@ -85,7 +96,7 @@ study_source_lock() {
         [[ $revision == "$expected" ]] || { echo "orchestrator is not at the revision in orchestrator.rev" >&2; return 1; }
     fi
     if [[ ${STUDY_REHEARSAL:-0} != 1 ]]; then
-        while read -r package version expected url <&3; do
+        while read -r package version expected _ <&3; do
             if [[ -z $package || $package == \#* ]]; then continue; fi
             directory=$(study_provider_dir "$package") || return 1
             study_clean_checkout "$directory" || return 1
@@ -165,64 +176,6 @@ study_stage_command() {
     "$@" || status=$?
     study_stage_mark payload_exit "$status" "$label"
     return "$status"
-}
-
-# Build the circuits, compile them for the selected devices into a fresh corpus and fix the
-# batch plan. The preparation job calls this, and so does an arm that prepares for itself.
-study_prepare() {
-    local corpus=$1 aws_backend=${STUDY_AWS_BACKEND:-emerald} molecule=${STUDY_MOLECULE:-h2} plan
-    local -a plan_limits=() entry targets
-    shift
-    if [[ ${STUDY_BUILD_PLAN:-0} == 1 ]]; then
-        if [[ $aws_backend == emerald ]]; then
-            if [[ ${STUDY_REHEARSAL:-0} != 1 ]]; then
-                : "${AMZN_BRAKET_TASK_RESULTS_S3_URI:?Set your existing writable Stockholm s3://bucket/prefix}"
-            fi
-        elif [[ $aws_backend != none || $molecule != h2 ]]; then
-            echo 'A hardware plan requires EQE1 plus Emerald, or H2 on EQE1 alone.' >&2; return 1
-        fi
-        plan_limits=(--eqe-max-shots-per-circuit "${EQE_MAX_SHOTS_PER_CIRCUIT:?}"
-                     --eqe-max-shots-per-job "${EQE_MAX_SHOTS_PER_JOB:?}")
-        if [[ -n ${EQE_MAX_CIRCUITS:-} ]]; then plan_limits+=(--eqe-max-circuits "$EQE_MAX_CIRCUITS"); fi
-        if [[ -n ${STUDY_SHOTS_PER_CIRCUIT:-} ]]; then plan_limits+=(--shots-per-circuit "$STUDY_SHOTS_PER_CIRCUIT"); fi
-        if [[ -n ${STUDY_PAIRED_BATCH_SIZE:-} ]]; then plan_limits+=(--fixed-batch-size "$STUDY_PAIRED_BATCH_SIZE"); fi
-    fi
-
-    entry=("$study_code/prepare_paired.py" --output "$corpus")
-    if [[ ${STUDY_PREP_TRACE_CONTROL:-0} == 1 ]]; then
-        entry=("$study_code/trace_control.py" --preparation "$corpus")
-    fi
-    targets=(--live-qdmi)
-    if [[ ${STUDY_REHEARSAL:-0} == 1 ]]; then
-        # No hardware: compile for saved targets of both devices.
-        targets=(--eqe-snapshot "$study_code/rehearsal/eqe-snapshot.json")
-        if [[ $aws_backend != none ]]; then targets+=(--aws-snapshot "$study_code/rehearsal/emerald-snapshot.json"); fi
-    fi
-    # Slurm 22.05 and later no longer pass the job's CPUs per task on to srun.
-    study_stage_command --label compile env SRUN_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK:-1}" \
-        srun --cpu-bind=cores uv run --no-project --active python -u \
-        "${entry[@]}" --molecule "$molecule" "${targets[@]}" --aws-backend "$aws_backend" "$@"
-
-    if [[ ${STUDY_BUILD_PLAN:-0} == 1 ]]; then
-        plan="$corpus/paired-plan.json"
-        if [[ ${STUDY_REHEARSAL:-0} == 1 ]]; then
-            plan_limits+=(--offline)
-        fi
-        study_stage_command --label plan uv run --no-project --active python "$study_code/plan_paired_run.py" \
-            --corpus "$corpus" "${plan_limits[@]}" --output "$plan"
-        sha256sum "$plan" > "$plan.sha256"
-    fi
-}
-
-# The command that starts one process per Slurm task for MPI. Open MPI's mpirun needs
-# Slurm support or ssh between nodes; a site with neither sets STUDY_MPI_LAUNCH=srun,
-# and Slurm starts the ranks through PMIx.
-study_mpi_launch() {
-    if [[ ${STUDY_MPI_LAUNCH:-mpirun} == srun ]]; then
-        mpi_launch=(srun --mpi=pmix --cpu-bind=cores --ntasks="$SLURM_NTASKS")
-    else
-        mpi_launch=(mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS")
-    fi
 }
 
 # Count the partition's nodes that can host propagation ranks: responsive, of the site's node

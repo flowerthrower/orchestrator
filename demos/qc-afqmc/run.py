@@ -288,7 +288,7 @@ def main() -> None:
         "--seed",
         type=int,
         default=7,
-        help="Quantum preparation and sampling seed (default: 7); it also seeds MPI walkers, local ones use OS entropy.",
+        help="Seed for preparation, sampling and MPI walkers (default 7). Local walkers use OS entropy.",
     )
     parser.add_argument(
         "--workers", type=int, default=1, help="Local AFQMC worker processes (default: 1; ignored with MPI)."

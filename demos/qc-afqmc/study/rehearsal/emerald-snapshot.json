@@ -334,1235 +334,707 @@
       "parameters": 0,
       "loci": [
         {
-          "sites": [
-            1,
-            2
-          ],
+          "sites": [1, 2],
           "fidelity": 0.9987523183826532
         },
         {
-          "sites": [
-            1,
-            5
-          ],
+          "sites": [1, 5],
           "fidelity": 0.9983950748838316
         },
         {
-          "sites": [
-            10,
-            4
-          ],
+          "sites": [10, 4],
           "fidelity": 0.9944309505655875
         },
         {
-          "sites": [
-            10,
-            9
-          ],
+          "sites": [10, 9],
           "fidelity": 0.9912907710636022
         },
         {
-          "sites": [
-            10,
-            11
-          ],
+          "sites": [10, 11],
           "fidelity": 0.9964659531059368
         },
         {
-          "sites": [
-            10,
-            18
-          ],
+          "sites": [10, 18],
           "fidelity": 0.9903975150594829
         },
         {
-          "sites": [
-            11,
-            5
-          ],
+          "sites": [11, 5],
           "fidelity": 0.9971214751802007
         },
         {
-          "sites": [
-            11,
-            10
-          ],
+          "sites": [11, 10],
           "fidelity": 0.9964659531059368
         },
         {
-          "sites": [
-            11,
-            12
-          ],
+          "sites": [11, 12],
           "fidelity": 0.9985237764127839
         },
         {
-          "sites": [
-            11,
-            19
-          ],
+          "sites": [11, 19],
           "fidelity": 0.9980355380891202
         },
         {
-          "sites": [
-            12,
-            6
-          ],
+          "sites": [12, 6],
           "fidelity": 0.9938866561969445
         },
         {
-          "sites": [
-            12,
-            11
-          ],
+          "sites": [12, 11],
           "fidelity": 0.9985237764127839
         },
         {
-          "sites": [
-            12,
-            13
-          ],
+          "sites": [12, 13],
           "fidelity": 0.9975438945479826
         },
         {
-          "sites": [
-            12,
-            20
-          ],
+          "sites": [12, 20],
           "fidelity": 0.9973010135001964
         },
         {
-          "sites": [
-            13,
-            7
-          ],
+          "sites": [13, 7],
           "fidelity": 0.9956375450777012
         },
         {
-          "sites": [
-            13,
-            12
-          ],
+          "sites": [13, 12],
           "fidelity": 0.9975438945479826
         },
         {
-          "sites": [
-            13,
-            14
-          ],
+          "sites": [13, 14],
           "fidelity": 0.9986730725518068
         },
         {
-          "sites": [
-            13,
-            21
-          ],
+          "sites": [13, 21],
           "fidelity": 0.9986877117883853
         },
         {
-          "sites": [
-            14,
-            13
-          ],
+          "sites": [14, 13],
           "fidelity": 0.9986730725518068
         },
         {
-          "sites": [
-            14,
-            22
-          ],
+          "sites": [14, 22],
           "fidelity": 0.9979368545648073
         },
         {
-          "sites": [
-            15,
-            16
-          ],
+          "sites": [15, 16],
           "fidelity": 0.9984939666947392
         },
         {
-          "sites": [
-            15,
-            23
-          ],
+          "sites": [15, 23],
           "fidelity": 0.9919998980416287
         },
         {
-          "sites": [
-            16,
-            8
-          ],
+          "sites": [16, 8],
           "fidelity": 0.9981327773721408
         },
         {
-          "sites": [
-            16,
-            15
-          ],
+          "sites": [16, 15],
           "fidelity": 0.9984939666947392
         },
         {
-          "sites": [
-            16,
-            17
-          ],
+          "sites": [16, 17],
           "fidelity": 0.9984272248633501
         },
         {
-          "sites": [
-            16,
-            24
-          ],
+          "sites": [16, 24],
           "fidelity": 0.9984254513388088
         },
         {
-          "sites": [
-            17,
-            9
-          ],
+          "sites": [17, 9],
           "fidelity": 0.9978324454643343
         },
         {
-          "sites": [
-            17,
-            16
-          ],
+          "sites": [17, 16],
           "fidelity": 0.9984272248633501
         },
         {
-          "sites": [
-            17,
-            18
-          ],
+          "sites": [17, 18],
           "fidelity": 0.9971411529202816
         },
         {
-          "sites": [
-            17,
-            25
-          ],
+          "sites": [17, 25],
           "fidelity": 0.9988532709587933
         },
         {
-          "sites": [
-            18,
-            10
-          ],
+          "sites": [18, 10],
           "fidelity": 0.9903975150594829
         },
         {
-          "sites": [
-            18,
-            17
-          ],
+          "sites": [18, 17],
           "fidelity": 0.9971411529202816
         },
         {
-          "sites": [
-            18,
-            19
-          ],
+          "sites": [18, 19],
           "fidelity": 0.9979439006639488
         },
         {
-          "sites": [
-            18,
-            26
-          ],
+          "sites": [18, 26],
           "fidelity": 0.9979871677961005
         },
         {
-          "sites": [
-            19,
-            11
-          ],
+          "sites": [19, 11],
           "fidelity": 0.9980355380891202
         },
         {
-          "sites": [
-            19,
-            18
-          ],
+          "sites": [19, 18],
           "fidelity": 0.9979439006639488
         },
         {
-          "sites": [
-            19,
-            20
-          ],
+          "sites": [19, 20],
           "fidelity": 0.9980465416061061
         },
         {
-          "sites": [
-            19,
-            27
-          ],
+          "sites": [19, 27],
           "fidelity": 0.9977417262150414
         },
         {
-          "sites": [
-            2,
-            1
-          ],
+          "sites": [2, 1],
           "fidelity": 0.9987523183826532
         },
         {
-          "sites": [
-            2,
-            6
-          ],
+          "sites": [2, 6],
           "fidelity": 0.9978791276341741
         },
         {
-          "sites": [
-            20,
-            12
-          ],
+          "sites": [20, 12],
           "fidelity": 0.9973010135001964
         },
         {
-          "sites": [
-            20,
-            19
-          ],
+          "sites": [20, 19],
           "fidelity": 0.9980465416061061
         },
         {
-          "sites": [
-            20,
-            21
-          ],
+          "sites": [20, 21],
           "fidelity": 0.9984849228207343
         },
         {
-          "sites": [
-            20,
-            28
-          ],
+          "sites": [20, 28],
           "fidelity": 0.9960438009842072
         },
         {
-          "sites": [
-            21,
-            13
-          ],
+          "sites": [21, 13],
           "fidelity": 0.9986877117883853
         },
         {
-          "sites": [
-            21,
-            20
-          ],
+          "sites": [21, 20],
           "fidelity": 0.9984849228207343
         },
         {
-          "sites": [
-            21,
-            22
-          ],
+          "sites": [21, 22],
           "fidelity": 0.9974619236891461
         },
         {
-          "sites": [
-            21,
-            29
-          ],
+          "sites": [21, 29],
           "fidelity": 0.997526619805731
         },
         {
-          "sites": [
-            22,
-            14
-          ],
+          "sites": [22, 14],
           "fidelity": 0.9979368545648073
         },
         {
-          "sites": [
-            22,
-            21
-          ],
+          "sites": [22, 21],
           "fidelity": 0.9974619236891461
         },
         {
-          "sites": [
-            22,
-            30
-          ],
+          "sites": [22, 30],
           "fidelity": 0.9955809047720044
         },
         {
-          "sites": [
-            23,
-            15
-          ],
+          "sites": [23, 15],
           "fidelity": 0.9919998980416287
         },
         {
-          "sites": [
-            23,
-            24
-          ],
+          "sites": [23, 24],
           "fidelity": 0.9965898540168594
         },
         {
-          "sites": [
-            24,
-            16
-          ],
+          "sites": [24, 16],
           "fidelity": 0.9984254513388088
         },
         {
-          "sites": [
-            24,
-            23
-          ],
+          "sites": [24, 23],
           "fidelity": 0.9965898540168594
         },
         {
-          "sites": [
-            24,
-            25
-          ],
+          "sites": [24, 25],
           "fidelity": 0.9990113064944394
         },
         {
-          "sites": [
-            24,
-            32
-          ],
+          "sites": [24, 32],
           "fidelity": 0.996321642813695
         },
         {
-          "sites": [
-            25,
-            17
-          ],
+          "sites": [25, 17],
           "fidelity": 0.9988532709587933
         },
         {
-          "sites": [
-            25,
-            24
-          ],
+          "sites": [25, 24],
           "fidelity": 0.9990113064944394
         },
         {
-          "sites": [
-            25,
-            26
-          ],
+          "sites": [25, 26],
           "fidelity": 0.9989146683544167
         },
         {
-          "sites": [
-            25,
-            33
-          ],
+          "sites": [25, 33],
           "fidelity": 0.998221495566883
         },
         {
-          "sites": [
-            26,
-            18
-          ],
+          "sites": [26, 18],
           "fidelity": 0.9979871677961005
         },
         {
-          "sites": [
-            26,
-            25
-          ],
+          "sites": [26, 25],
           "fidelity": 0.9989146683544167
         },
         {
-          "sites": [
-            26,
-            27
-          ],
+          "sites": [26, 27],
           "fidelity": 0.9957411830883508
         },
         {
-          "sites": [
-            26,
-            34
-          ],
+          "sites": [26, 34],
           "fidelity": 0.9974862561157712
         },
         {
-          "sites": [
-            27,
-            19
-          ],
+          "sites": [27, 19],
           "fidelity": 0.9977417262150414
         },
         {
-          "sites": [
-            27,
-            26
-          ],
+          "sites": [27, 26],
           "fidelity": 0.9957411830883508
         },
         {
-          "sites": [
-            27,
-            28
-          ],
+          "sites": [27, 28],
           "fidelity": 0.9911925589457625
         },
         {
-          "sites": [
-            27,
-            35
-          ],
+          "sites": [27, 35],
           "fidelity": 0.9939284715612584
         },
         {
-          "sites": [
-            28,
-            20
-          ],
+          "sites": [28, 20],
           "fidelity": 0.9960438009842072
         },
         {
-          "sites": [
-            28,
-            27
-          ],
+          "sites": [28, 27],
           "fidelity": 0.9911925589457625
         },
         {
-          "sites": [
-            28,
-            29
-          ],
+          "sites": [28, 29],
           "fidelity": 0.9963118072075958
         },
         {
-          "sites": [
-            28,
-            36
-          ],
+          "sites": [28, 36],
           "fidelity": 0.9924653155842864
         },
         {
-          "sites": [
-            29,
-            21
-          ],
+          "sites": [29, 21],
           "fidelity": 0.997526619805731
         },
         {
-          "sites": [
-            29,
-            28
-          ],
+          "sites": [29, 28],
           "fidelity": 0.9963118072075958
         },
         {
-          "sites": [
-            29,
-            30
-          ],
+          "sites": [29, 30],
           "fidelity": 0.9975113064666519
         },
         {
-          "sites": [
-            29,
-            37
-          ],
+          "sites": [29, 37],
           "fidelity": 0.9977591461891445
         },
         {
-          "sites": [
-            3,
-            4
-          ],
+          "sites": [3, 4],
           "fidelity": 0.9953917932958193
         },
         {
-          "sites": [
-            3,
-            9
-          ],
+          "sites": [3, 9],
           "fidelity": 0.9972413001163016
         },
         {
-          "sites": [
-            30,
-            22
-          ],
+          "sites": [30, 22],
           "fidelity": 0.9955809047720044
         },
         {
-          "sites": [
-            30,
-            29
-          ],
+          "sites": [30, 29],
           "fidelity": 0.9975113064666519
         },
         {
-          "sites": [
-            30,
-            31
-          ],
+          "sites": [30, 31],
           "fidelity": 0.9980962219512788
         },
         {
-          "sites": [
-            30,
-            38
-          ],
+          "sites": [30, 38],
           "fidelity": 0.9950119210111252
         },
         {
-          "sites": [
-            31,
-            30
-          ],
+          "sites": [31, 30],
           "fidelity": 0.9980962219512788
         },
         {
-          "sites": [
-            31,
-            39
-          ],
+          "sites": [31, 39],
           "fidelity": 0.9966891839678673
         },
         {
-          "sites": [
-            32,
-            24
-          ],
+          "sites": [32, 24],
           "fidelity": 0.996321642813695
         },
         {
-          "sites": [
-            32,
-            33
-          ],
+          "sites": [32, 33],
           "fidelity": 0.9975548407863406
         },
         {
-          "sites": [
-            32,
-            40
-          ],
+          "sites": [32, 40],
           "fidelity": 0.9982808308890467
         },
         {
-          "sites": [
-            33,
-            25
-          ],
+          "sites": [33, 25],
           "fidelity": 0.998221495566883
         },
         {
-          "sites": [
-            33,
-            32
-          ],
+          "sites": [33, 32],
           "fidelity": 0.9975548407863406
         },
         {
-          "sites": [
-            33,
-            34
-          ],
+          "sites": [33, 34],
           "fidelity": 0.997391073144681
         },
         {
-          "sites": [
-            33,
-            41
-          ],
+          "sites": [33, 41],
           "fidelity": 0.9974738747028425
         },
         {
-          "sites": [
-            34,
-            26
-          ],
+          "sites": [34, 26],
           "fidelity": 0.9974862561157712
         },
         {
-          "sites": [
-            34,
-            33
-          ],
+          "sites": [34, 33],
           "fidelity": 0.997391073144681
         },
         {
-          "sites": [
-            34,
-            35
-          ],
+          "sites": [34, 35],
           "fidelity": 0.996402757059473
         },
         {
-          "sites": [
-            34,
-            42
-          ],
+          "sites": [34, 42],
           "fidelity": 0.9910114289275964
         },
         {
-          "sites": [
-            35,
-            27
-          ],
+          "sites": [35, 27],
           "fidelity": 0.9939284715612584
         },
         {
-          "sites": [
-            35,
-            34
-          ],
+          "sites": [35, 34],
           "fidelity": 0.996402757059473
         },
         {
-          "sites": [
-            35,
-            36
-          ],
+          "sites": [35, 36],
           "fidelity": 0.9953949598674003
         },
         {
-          "sites": [
-            35,
-            43
-          ],
+          "sites": [35, 43],
           "fidelity": 0.989110382720553
         },
         {
-          "sites": [
-            36,
-            28
-          ],
+          "sites": [36, 28],
           "fidelity": 0.9924653155842864
         },
         {
-          "sites": [
-            36,
-            35
-          ],
+          "sites": [36, 35],
           "fidelity": 0.9953949598674003
         },
         {
-          "sites": [
-            36,
-            37
-          ],
+          "sites": [36, 37],
           "fidelity": 0.9960602888674226
         },
         {
-          "sites": [
-            36,
-            44
-          ],
+          "sites": [36, 44],
           "fidelity": 0.9989720702465805
         },
         {
-          "sites": [
-            37,
-            29
-          ],
+          "sites": [37, 29],
           "fidelity": 0.9977591461891445
         },
         {
-          "sites": [
-            37,
-            36
-          ],
+          "sites": [37, 36],
           "fidelity": 0.9960602888674226
         },
         {
-          "sites": [
-            37,
-            38
-          ],
+          "sites": [37, 38],
           "fidelity": 0.9956531035090863
         },
         {
-          "sites": [
-            37,
-            45
-          ],
+          "sites": [37, 45],
           "fidelity": 0.9975298702227707
         },
         {
-          "sites": [
-            38,
-            30
-          ],
+          "sites": [38, 30],
           "fidelity": 0.9950119210111252
         },
         {
-          "sites": [
-            38,
-            37
-          ],
+          "sites": [38, 37],
           "fidelity": 0.9956531035090863
         },
         {
-          "sites": [
-            38,
-            39
-          ],
+          "sites": [38, 39],
           "fidelity": 0.9981515395460812
         },
         {
-          "sites": [
-            38,
-            46
-          ],
+          "sites": [38, 46],
           "fidelity": 0.9977225994732073
         },
         {
-          "sites": [
-            39,
-            31
-          ],
+          "sites": [39, 31],
           "fidelity": 0.9966891839678673
         },
         {
-          "sites": [
-            39,
-            38
-          ],
+          "sites": [39, 38],
           "fidelity": 0.9981515395460812
         },
         {
-          "sites": [
-            4,
-            3
-          ],
+          "sites": [4, 3],
           "fidelity": 0.9953917932958193
         },
         {
-          "sites": [
-            4,
-            5
-          ],
+          "sites": [4, 5],
           "fidelity": 0.9963568604356651
         },
         {
-          "sites": [
-            4,
-            10
-          ],
+          "sites": [4, 10],
           "fidelity": 0.9944309505655875
         },
         {
-          "sites": [
-            40,
-            32
-          ],
+          "sites": [40, 32],
           "fidelity": 0.9982808308890467
         },
         {
-          "sites": [
-            40,
-            41
-          ],
+          "sites": [40, 41],
           "fidelity": 0.9976753605568496
         },
         {
-          "sites": [
-            41,
-            33
-          ],
+          "sites": [41, 33],
           "fidelity": 0.9974738747028425
         },
         {
-          "sites": [
-            41,
-            40
-          ],
+          "sites": [41, 40],
           "fidelity": 0.9976753605568496
         },
         {
-          "sites": [
-            41,
-            42
-          ],
+          "sites": [41, 42],
           "fidelity": 0.997927438587259
         },
         {
-          "sites": [
-            41,
-            47
-          ],
+          "sites": [41, 47],
           "fidelity": 0.9970756950170468
         },
         {
-          "sites": [
-            42,
-            34
-          ],
+          "sites": [42, 34],
           "fidelity": 0.9910114289275964
         },
         {
-          "sites": [
-            42,
-            41
-          ],
+          "sites": [42, 41],
           "fidelity": 0.997927438587259
         },
         {
-          "sites": [
-            42,
-            43
-          ],
+          "sites": [42, 43],
           "fidelity": 0.9931993780089977
         },
         {
-          "sites": [
-            42,
-            48
-          ],
+          "sites": [42, 48],
           "fidelity": 0.998332114753572
         },
         {
-          "sites": [
-            43,
-            35
-          ],
+          "sites": [43, 35],
           "fidelity": 0.989110382720553
         },
         {
-          "sites": [
-            43,
-            42
-          ],
+          "sites": [43, 42],
           "fidelity": 0.9931993780089977
         },
         {
-          "sites": [
-            43,
-            44
-          ],
+          "sites": [43, 44],
           "fidelity": 0.9966623391081255
         },
         {
-          "sites": [
-            43,
-            49
-          ],
+          "sites": [43, 49],
           "fidelity": 0.9978434739012365
         },
         {
-          "sites": [
-            44,
-            36
-          ],
+          "sites": [44, 36],
           "fidelity": 0.9989720702465805
         },
         {
-          "sites": [
-            44,
-            43
-          ],
+          "sites": [44, 43],
           "fidelity": 0.9966623391081255
         },
         {
-          "sites": [
-            44,
-            45
-          ],
+          "sites": [44, 45],
           "fidelity": 0.9974558187105407
         },
         {
-          "sites": [
-            44,
-            50
-          ],
+          "sites": [44, 50],
           "fidelity": 0.9903517046611385
         },
         {
-          "sites": [
-            45,
-            37
-          ],
+          "sites": [45, 37],
           "fidelity": 0.9975298702227707
         },
         {
-          "sites": [
-            45,
-            44
-          ],
+          "sites": [45, 44],
           "fidelity": 0.9974558187105407
         },
         {
-          "sites": [
-            45,
-            46
-          ],
+          "sites": [45, 46],
           "fidelity": 0.9966503476977271
         },
         {
-          "sites": [
-            45,
-            51
-          ],
+          "sites": [45, 51],
           "fidelity": 0.9977735062181364
         },
         {
-          "sites": [
-            46,
-            38
-          ],
+          "sites": [46, 38],
           "fidelity": 0.9977225994732073
         },
         {
-          "sites": [
-            46,
-            45
-          ],
+          "sites": [46, 45],
           "fidelity": 0.9966503476977271
         },
         {
-          "sites": [
-            47,
-            41
-          ],
+          "sites": [47, 41],
           "fidelity": 0.9970756950170468
         },
         {
-          "sites": [
-            47,
-            48
-          ],
+          "sites": [47, 48],
           "fidelity": 0.998694792194896
         },
         {
-          "sites": [
-            48,
-            42
-          ],
+          "sites": [48, 42],
           "fidelity": 0.998332114753572
         },
         {
-          "sites": [
-            48,
-            47
-          ],
+          "sites": [48, 47],
           "fidelity": 0.998694792194896
         },
         {
-          "sites": [
-            48,
-            49
-          ],
+          "sites": [48, 49],
           "fidelity": 0.9978248529963769
         },
         {
-          "sites": [
-            48,
-            52
-          ],
+          "sites": [48, 52],
           "fidelity": 0.9968359846561443
         },
         {
-          "sites": [
-            49,
-            43
-          ],
+          "sites": [49, 43],
           "fidelity": 0.9978434739012365
         },
         {
-          "sites": [
-            49,
-            48
-          ],
+          "sites": [49, 48],
           "fidelity": 0.9978248529963769
         },
         {
-          "sites": [
-            49,
-            53
-          ],
+          "sites": [49, 53],
           "fidelity": 0.9968391352935109
         },
         {
-          "sites": [
-            5,
-            1
-          ],
+          "sites": [5, 1],
           "fidelity": 0.9983950748838316
         },
         {
-          "sites": [
-            5,
-            4
-          ],
+          "sites": [5, 4],
           "fidelity": 0.9963568604356651
         },
         {
-          "sites": [
-            5,
-            6
-          ],
+          "sites": [5, 6],
           "fidelity": 0.9981779368816488
         },
         {
-          "sites": [
-            5,
-            11
-          ],
+          "sites": [5, 11],
           "fidelity": 0.9971214751802007
         },
         {
-          "sites": [
-            50,
-            44
-          ],
+          "sites": [50, 44],
           "fidelity": 0.9903517046611385
         },
         {
-          "sites": [
-            50,
-            51
-          ],
+          "sites": [50, 51],
           "fidelity": 0.9893962471592368
         },
         {
-          "sites": [
-            51,
-            45
-          ],
+          "sites": [51, 45],
           "fidelity": 0.9977735062181364
         },
         {
-          "sites": [
-            51,
-            50
-          ],
+          "sites": [51, 50],
           "fidelity": 0.9893962471592368
         },
         {
-          "sites": [
-            52,
-            48
-          ],
+          "sites": [52, 48],
           "fidelity": 0.9968359846561443
         },
         {
-          "sites": [
-            52,
-            53
-          ],
+          "sites": [52, 53],
           "fidelity": 0.9984068654226177
         },
         {
-          "sites": [
-            53,
-            49
-          ],
+          "sites": [53, 49],
           "fidelity": 0.9968391352935109
         },
         {
-          "sites": [
-            53,
-            52
-          ],
+          "sites": [53, 52],
           "fidelity": 0.9984068654226177
         },
         {
-          "sites": [
-            53,
-            54
-          ],
+          "sites": [53, 54],
           "fidelity": 0.9980963873239794
         },
         {
-          "sites": [
-            54,
-            53
-          ],
+          "sites": [54, 53],
           "fidelity": 0.9980963873239794
         },
         {
-          "sites": [
-            6,
-            2
-          ],
+          "sites": [6, 2],
           "fidelity": 0.9978791276341741
         },
         {
-          "sites": [
-            6,
-            5
-          ],
+          "sites": [6, 5],
           "fidelity": 0.9981779368816488
         },
         {
-          "sites": [
-            6,
-            7
-          ],
+          "sites": [6, 7],
           "fidelity": 0.9882534351069937
         },
         {
-          "sites": [
-            6,
-            12
-          ],
+          "sites": [6, 12],
           "fidelity": 0.9938866561969445
         },
         {
-          "sites": [
-            7,
-            6
-          ],
+          "sites": [7, 6],
           "fidelity": 0.9882534351069937
         },
         {
-          "sites": [
-            7,
-            13
-          ],
+          "sites": [7, 13],
           "fidelity": 0.9956375450777012
         },
         {
-          "sites": [
-            8,
-            9
-          ],
+          "sites": [8, 9],
           "fidelity": 0.9970915646977364
         },
         {
-          "sites": [
-            8,
-            16
-          ],
+          "sites": [8, 16],
           "fidelity": 0.9981327773721408
         },
         {
-          "sites": [
-            9,
-            3
-          ],
+          "sites": [9, 3],
           "fidelity": 0.9972413001163016
         },
         {
-          "sites": [
-            9,
-            8
-          ],
+          "sites": [9, 8],
           "fidelity": 0.9970915646977364
         },
         {
-          "sites": [
-            9,
-            10
-          ],
+          "sites": [9, 10],
           "fidelity": 0.9912907710636022
         },
         {
-          "sites": [
-            9,
-            17
-          ],
+          "sites": [9, 17],
           "fidelity": 0.9978324454643343
         }
       ]
@@ -1573,327 +1045,219 @@
       "parameters": 2,
       "loci": [
         {
-          "sites": [
-            1
-          ],
+          "sites": [1],
           "fidelity": null
         },
         {
-          "sites": [
-            2
-          ],
+          "sites": [2],
           "fidelity": null
         },
         {
-          "sites": [
-            3
-          ],
+          "sites": [3],
           "fidelity": null
         },
         {
-          "sites": [
-            4
-          ],
+          "sites": [4],
           "fidelity": null
         },
         {
-          "sites": [
-            5
-          ],
+          "sites": [5],
           "fidelity": null
         },
         {
-          "sites": [
-            6
-          ],
+          "sites": [6],
           "fidelity": null
         },
         {
-          "sites": [
-            7
-          ],
+          "sites": [7],
           "fidelity": null
         },
         {
-          "sites": [
-            8
-          ],
+          "sites": [8],
           "fidelity": null
         },
         {
-          "sites": [
-            9
-          ],
+          "sites": [9],
           "fidelity": null
         },
         {
-          "sites": [
-            10
-          ],
+          "sites": [10],
           "fidelity": null
         },
         {
-          "sites": [
-            11
-          ],
+          "sites": [11],
           "fidelity": null
         },
         {
-          "sites": [
-            12
-          ],
+          "sites": [12],
           "fidelity": null
         },
         {
-          "sites": [
-            13
-          ],
+          "sites": [13],
           "fidelity": null
         },
         {
-          "sites": [
-            14
-          ],
+          "sites": [14],
           "fidelity": null
         },
         {
-          "sites": [
-            15
-          ],
+          "sites": [15],
           "fidelity": null
         },
         {
-          "sites": [
-            16
-          ],
+          "sites": [16],
           "fidelity": null
         },
         {
-          "sites": [
-            17
-          ],
+          "sites": [17],
           "fidelity": null
         },
         {
-          "sites": [
-            18
-          ],
+          "sites": [18],
           "fidelity": null
         },
         {
-          "sites": [
-            19
-          ],
+          "sites": [19],
           "fidelity": null
         },
         {
-          "sites": [
-            20
-          ],
+          "sites": [20],
           "fidelity": null
         },
         {
-          "sites": [
-            21
-          ],
+          "sites": [21],
           "fidelity": null
         },
         {
-          "sites": [
-            22
-          ],
+          "sites": [22],
           "fidelity": null
         },
         {
-          "sites": [
-            23
-          ],
+          "sites": [23],
           "fidelity": null
         },
         {
-          "sites": [
-            24
-          ],
+          "sites": [24],
           "fidelity": null
         },
         {
-          "sites": [
-            25
-          ],
+          "sites": [25],
           "fidelity": null
         },
         {
-          "sites": [
-            26
-          ],
+          "sites": [26],
           "fidelity": null
         },
         {
-          "sites": [
-            27
-          ],
+          "sites": [27],
           "fidelity": null
         },
         {
-          "sites": [
-            28
-          ],
+          "sites": [28],
           "fidelity": null
         },
         {
-          "sites": [
-            29
-          ],
+          "sites": [29],
           "fidelity": null
         },
         {
-          "sites": [
-            30
-          ],
+          "sites": [30],
           "fidelity": null
         },
         {
-          "sites": [
-            31
-          ],
+          "sites": [31],
           "fidelity": null
         },
         {
-          "sites": [
-            32
-          ],
+          "sites": [32],
           "fidelity": null
         },
         {
-          "sites": [
-            33
-          ],
+          "sites": [33],
           "fidelity": null
         },
         {
-          "sites": [
-            34
-          ],
+          "sites": [34],
           "fidelity": null
         },
         {
-          "sites": [
-            35
-          ],
+          "sites": [35],
           "fidelity": null
         },
         {
-          "sites": [
-            36
-          ],
+          "sites": [36],
           "fidelity": null
         },
         {
-          "sites": [
-            37
-          ],
+          "sites": [37],
           "fidelity": null
         },
         {
-          "sites": [
-            38
-          ],
+          "sites": [38],
           "fidelity": null
         },
         {
-          "sites": [
-            39
-          ],
+          "sites": [39],
           "fidelity": null
         },
         {
-          "sites": [
-            40
-          ],
+          "sites": [40],
           "fidelity": null
         },
         {
-          "sites": [
-            41
-          ],
+          "sites": [41],
           "fidelity": null
         },
         {
-          "sites": [
-            42
-          ],
+          "sites": [42],
           "fidelity": null
         },
         {
-          "sites": [
-            43
-          ],
+          "sites": [43],
           "fidelity": null
         },
         {
-          "sites": [
-            44
-          ],
+          "sites": [44],
           "fidelity": null
         },
         {
-          "sites": [
-            45
-          ],
+          "sites": [45],
           "fidelity": null
         },
         {
-          "sites": [
-            46
-          ],
+          "sites": [46],
           "fidelity": null
         },
         {
-          "sites": [
-            47
-          ],
+          "sites": [47],
           "fidelity": null
         },
         {
-          "sites": [
-            48
-          ],
+          "sites": [48],
           "fidelity": null
         },
         {
-          "sites": [
-            49
-          ],
+          "sites": [49],
           "fidelity": null
         },
         {
-          "sites": [
-            50
-          ],
+          "sites": [50],
           "fidelity": null
         },
         {
-          "sites": [
-            51
-          ],
+          "sites": [51],
           "fidelity": null
         },
         {
-          "sites": [
-            52
-          ],
+          "sites": [52],
           "fidelity": null
         },
         {
-          "sites": [
-            53
-          ],
+          "sites": [53],
           "fidelity": null
         },
         {
-          "sites": [
-            54
-          ],
+          "sites": [54],
           "fidelity": null
         }
       ]
@@ -1904,689 +1268,315 @@
       "parameters": 0,
       "loci": [
         {
-          "sites": [
-            1
-          ],
+          "sites": [1],
           "fidelity": null
         },
         {
-          "sites": [
-            2
-          ],
+          "sites": [2],
           "fidelity": null
         },
         {
-          "sites": [
-            3
-          ],
+          "sites": [3],
           "fidelity": null
         },
         {
-          "sites": [
-            4
-          ],
+          "sites": [4],
           "fidelity": null
         },
         {
-          "sites": [
-            5
-          ],
+          "sites": [5],
           "fidelity": null
         },
         {
-          "sites": [
-            6
-          ],
+          "sites": [6],
           "fidelity": null
         },
         {
-          "sites": [
-            7
-          ],
+          "sites": [7],
           "fidelity": null
         },
         {
-          "sites": [
-            8
-          ],
+          "sites": [8],
           "fidelity": null
         },
         {
-          "sites": [
-            9
-          ],
+          "sites": [9],
           "fidelity": null
         },
         {
-          "sites": [
-            10
-          ],
+          "sites": [10],
           "fidelity": null
         },
         {
-          "sites": [
-            11
-          ],
+          "sites": [11],
           "fidelity": null
         },
         {
-          "sites": [
-            12
-          ],
+          "sites": [12],
           "fidelity": null
         },
         {
-          "sites": [
-            13
-          ],
+          "sites": [13],
           "fidelity": null
         },
         {
-          "sites": [
-            14
-          ],
+          "sites": [14],
           "fidelity": null
         },
         {
-          "sites": [
-            15
-          ],
+          "sites": [15],
           "fidelity": null
         },
         {
-          "sites": [
-            16
-          ],
+          "sites": [16],
           "fidelity": null
         },
         {
-          "sites": [
-            17
-          ],
+          "sites": [17],
           "fidelity": null
         },
         {
-          "sites": [
-            18
-          ],
+          "sites": [18],
           "fidelity": null
         },
         {
-          "sites": [
-            19
-          ],
+          "sites": [19],
           "fidelity": null
         },
         {
-          "sites": [
-            20
-          ],
+          "sites": [20],
           "fidelity": null
         },
         {
-          "sites": [
-            21
-          ],
+          "sites": [21],
           "fidelity": null
         },
         {
-          "sites": [
-            22
-          ],
+          "sites": [22],
           "fidelity": null
         },
         {
-          "sites": [
-            23
-          ],
+          "sites": [23],
           "fidelity": null
         },
         {
-          "sites": [
-            24
-          ],
+          "sites": [24],
           "fidelity": null
         },
         {
-          "sites": [
-            25
-          ],
+          "sites": [25],
           "fidelity": null
         },
         {
-          "sites": [
-            26
-          ],
+          "sites": [26],
           "fidelity": null
         },
         {
-          "sites": [
-            27
-          ],
+          "sites": [27],
           "fidelity": null
         },
         {
-          "sites": [
-            28
-          ],
+          "sites": [28],
           "fidelity": null
         },
         {
-          "sites": [
-            29
-          ],
+          "sites": [29],
           "fidelity": null
         },
         {
-          "sites": [
-            30
-          ],
+          "sites": [30],
           "fidelity": null
         },
         {
-          "sites": [
-            31
-          ],
+          "sites": [31],
           "fidelity": null
         },
         {
-          "sites": [
-            32
-          ],
+          "sites": [32],
           "fidelity": null
         },
         {
-          "sites": [
-            33
-          ],
+          "sites": [33],
           "fidelity": null
         },
         {
-          "sites": [
-            34
-          ],
+          "sites": [34],
           "fidelity": null
         },
         {
-          "sites": [
-            35
-          ],
+          "sites": [35],
           "fidelity": null
         },
         {
-          "sites": [
-            36
-          ],
+          "sites": [36],
           "fidelity": null
         },
         {
-          "sites": [
-            37
-          ],
+          "sites": [37],
           "fidelity": null
         },
         {
-          "sites": [
-            38
-          ],
+          "sites": [38],
           "fidelity": null
         },
         {
-          "sites": [
-            39
-          ],
+          "sites": [39],
           "fidelity": null
         },
         {
-          "sites": [
-            40
-          ],
+          "sites": [40],
           "fidelity": null
         },
         {
-          "sites": [
-            41
-          ],
+          "sites": [41],
           "fidelity": null
         },
         {
-          "sites": [
-            42
-          ],
+          "sites": [42],
           "fidelity": null
         },
         {
-          "sites": [
-            43
-          ],
+          "sites": [43],
           "fidelity": null
         },
         {
-          "sites": [
-            44
-          ],
+          "sites": [44],
           "fidelity": null
         },
         {
-          "sites": [
-            45
-          ],
+          "sites": [45],
           "fidelity": null
         },
         {
-          "sites": [
-            46
-          ],
+          "sites": [46],
           "fidelity": null
         },
         {
-          "sites": [
-            47
-          ],
+          "sites": [47],
           "fidelity": null
         },
         {
-          "sites": [
-            48
-          ],
+          "sites": [48],
           "fidelity": null
         },
         {
-          "sites": [
-            49
-          ],
+          "sites": [49],
           "fidelity": null
         },
         {
-          "sites": [
-            50
-          ],
+          "sites": [50],
           "fidelity": null
         },
         {
-          "sites": [
-            51
-          ],
+          "sites": [51],
           "fidelity": null
         },
         {
-          "sites": [
-            52
-          ],
+          "sites": [52],
           "fidelity": null
         },
         {
-          "sites": [
-            53
-          ],
+          "sites": [53],
           "fidelity": null
         },
         {
-          "sites": [
-            54
-          ],
+          "sites": [54],
           "fidelity": null
         }
       ]
     }
   ],
   "coupling_map": [
-    [
-      1,
-      2
-    ],
-    [
-      1,
-      5
-    ],
-    [
-      2,
-      6
-    ],
-    [
-      3,
-      4
-    ],
-    [
-      3,
-      9
-    ],
-    [
-      4,
-      5
-    ],
-    [
-      4,
-      10
-    ],
-    [
-      5,
-      6
-    ],
-    [
-      5,
-      11
-    ],
-    [
-      6,
-      7
-    ],
-    [
-      6,
-      12
-    ],
-    [
-      7,
-      13
-    ],
-    [
-      8,
-      9
-    ],
-    [
-      8,
-      16
-    ],
-    [
-      9,
-      10
-    ],
-    [
-      9,
-      17
-    ],
-    [
-      10,
-      11
-    ],
-    [
-      10,
-      18
-    ],
-    [
-      11,
-      12
-    ],
-    [
-      11,
-      19
-    ],
-    [
-      12,
-      13
-    ],
-    [
-      12,
-      20
-    ],
-    [
-      13,
-      14
-    ],
-    [
-      13,
-      21
-    ],
-    [
-      14,
-      22
-    ],
-    [
-      15,
-      16
-    ],
-    [
-      15,
-      23
-    ],
-    [
-      16,
-      17
-    ],
-    [
-      16,
-      24
-    ],
-    [
-      17,
-      18
-    ],
-    [
-      17,
-      25
-    ],
-    [
-      18,
-      19
-    ],
-    [
-      18,
-      26
-    ],
-    [
-      19,
-      20
-    ],
-    [
-      19,
-      27
-    ],
-    [
-      20,
-      21
-    ],
-    [
-      20,
-      28
-    ],
-    [
-      21,
-      22
-    ],
-    [
-      21,
-      29
-    ],
-    [
-      22,
-      30
-    ],
-    [
-      23,
-      24
-    ],
-    [
-      24,
-      25
-    ],
-    [
-      24,
-      32
-    ],
-    [
-      25,
-      26
-    ],
-    [
-      25,
-      33
-    ],
-    [
-      26,
-      27
-    ],
-    [
-      26,
-      34
-    ],
-    [
-      27,
-      28
-    ],
-    [
-      27,
-      35
-    ],
-    [
-      28,
-      29
-    ],
-    [
-      28,
-      36
-    ],
-    [
-      29,
-      30
-    ],
-    [
-      29,
-      37
-    ],
-    [
-      30,
-      31
-    ],
-    [
-      30,
-      38
-    ],
-    [
-      31,
-      39
-    ],
-    [
-      32,
-      33
-    ],
-    [
-      32,
-      40
-    ],
-    [
-      33,
-      34
-    ],
-    [
-      33,
-      41
-    ],
-    [
-      34,
-      35
-    ],
-    [
-      34,
-      42
-    ],
-    [
-      35,
-      36
-    ],
-    [
-      35,
-      43
-    ],
-    [
-      36,
-      37
-    ],
-    [
-      36,
-      44
-    ],
-    [
-      37,
-      38
-    ],
-    [
-      37,
-      45
-    ],
-    [
-      38,
-      39
-    ],
-    [
-      38,
-      46
-    ],
-    [
-      40,
-      41
-    ],
-    [
-      41,
-      42
-    ],
-    [
-      41,
-      47
-    ],
-    [
-      42,
-      43
-    ],
-    [
-      42,
-      48
-    ],
-    [
-      43,
-      44
-    ],
-    [
-      43,
-      49
-    ],
-    [
-      44,
-      45
-    ],
-    [
-      44,
-      50
-    ],
-    [
-      45,
-      46
-    ],
-    [
-      45,
-      51
-    ],
-    [
-      47,
-      48
-    ],
-    [
-      48,
-      49
-    ],
-    [
-      48,
-      52
-    ],
-    [
-      49,
-      53
-    ],
-    [
-      50,
-      51
-    ],
-    [
-      52,
-      53
-    ],
-    [
-      53,
-      54
-    ]
+    [1, 2],
+    [1, 5],
+    [2, 6],
+    [3, 4],
+    [3, 9],
+    [4, 5],
+    [4, 10],
+    [5, 6],
+    [5, 11],
+    [6, 7],
+    [6, 12],
+    [7, 13],
+    [8, 9],
+    [8, 16],
+    [9, 10],
+    [9, 17],
+    [10, 11],
+    [10, 18],
+    [11, 12],
+    [11, 19],
+    [12, 13],
+    [12, 20],
+    [13, 14],
+    [13, 21],
+    [14, 22],
+    [15, 16],
+    [15, 23],
+    [16, 17],
+    [16, 24],
+    [17, 18],
+    [17, 25],
+    [18, 19],
+    [18, 26],
+    [19, 20],
+    [19, 27],
+    [20, 21],
+    [20, 28],
+    [21, 22],
+    [21, 29],
+    [22, 30],
+    [23, 24],
+    [24, 25],
+    [24, 32],
+    [25, 26],
+    [25, 33],
+    [26, 27],
+    [26, 34],
+    [27, 28],
+    [27, 35],
+    [28, 29],
+    [28, 36],
+    [29, 30],
+    [29, 37],
+    [30, 31],
+    [30, 38],
+    [31, 39],
+    [32, 33],
+    [32, 40],
+    [33, 34],
+    [33, 41],
+    [34, 35],
+    [34, 42],
+    [35, 36],
+    [35, 43],
+    [36, 37],
+    [36, 44],
+    [37, 38],
+    [37, 45],
+    [38, 39],
+    [38, 46],
+    [40, 41],
+    [41, 42],
+    [41, 47],
+    [42, 43],
+    [42, 48],
+    [43, 44],
+    [43, 49],
+    [44, 45],
+    [44, 50],
+    [45, 46],
+    [45, 51],
+    [47, 48],
+    [48, 49],
+    [48, 52],
+    [49, 53],
+    [50, 51],
+    [52, 53],
+    [53, 54]
   ],
-  "formats": [
-    "QASM3"
-  ],
+  "formats": ["QASM3"],
   "calibration_id": null,
   "snapshot_kind": "selected_qdmi_compiler_environment",
   "retrieved_utc": "2026-11-27T13:48:40.213908+00:00"

@@ -1,178 +1,156 @@
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
+"""Check the seeded study with local compilation, DDSIM and recorded targets."""
+
 import json
-from concurrent.futures import ProcessPoolExecutor
-from hashlib import sha256
-from multiprocessing import get_context
-import os
-from pathlib import Path
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
-from time import perf_counter_ns
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from unittest.mock import patch
 
-from mqt.core.mlir import QCProgram
-from qiskit import QuantumCircuit
-
-from plan_paired_run import choose_workload
-from prepare_paired import (H3_DIRECTED, H3_EQE_SITES, H3_EMERALD_SITES, H3_LADDER, archive_native, compile_in_worker,
-                            fixed_mapping, submit_compilation, validate_prepared)
-from verify_wire import verify, verify_emerald
+import pennylane as qp
+from audit import check_groups, compare_inputs, records
+from measure import archive, check_limits, execute, validate_counts
+from mqt.core.mlir import CompiledProgram, QCProgram, compile_program
+from mqt.core.plugins.qiskit import DDSIMBackend
+from programs import CORE, SHOTS, UPSTREAM, check_build, offline_target, prepare
+from verify_wire import validate_prepared, verify_emerald
 
 
 class H3CompilationTests(unittest.TestCase):
-    def test_worker_round_trip_contains_compile_and_serializer(self):
-        source = QuantumCircuit(1, 1)
-        source.x(0)
-        source.measure(0, 0)
-        sites = tuple((q, str(q)) for q in H3_EMERALD_SITES)
-        edges = tuple(tuple(H3_EMERALD_SITES[i] for i in edge) for edge in H3_LADDER)
-        task = (QCProgram.from_qiskit(source).ir, (sites, edges, "QASM3", 7), False, True)
-        with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as workers:
-            future, start, ready = submit_compilation(workers, task, True)
-            workers.submit(os.getpid).result()
-            collected = perf_counter_ns()
-            spans, _, payload = future.result()
-            end = ready.get_nowait()
-        self.assertNotIsInstance(payload, Exception)
-        self.assertLessEqual(start, spans[0][1])
-        self.assertLessEqual(spans[-1][2], end)
-        self.assertLessEqual(end, collected)
+    """Check independent compilation and result collection without network access."""
 
-    def test_both_devices_offer_the_fixed_cz_operand_order(self):
-        # An arm that prepares for one device alone relies on this order instead of reading it from EQE1.
-        self.assertEqual({tuple(sorted(edge)) for edge in H3_DIRECTED}, set(H3_LADDER))
-        for label in ("eqe", "emerald"):
-            snapshot = json.loads((Path(__file__).parent / "rehearsal" / f"{label}-snapshot.json").read_text())
-            mapping, pairs, _ = fixed_mapping(snapshot, label, "h3plus")
-            directed = [tuple(mapping[wire] for wire in edge) for edge in H3_DIRECTED]
-            offered = {tuple(item["sites"]) for op in snapshot["operations"] if op["name"] == "cz" for item in op["loci"]}
-            self.assertLessEqual(set(directed), offered)
-            if label == "eqe":
-                self.assertEqual(directed, [tuple(pairs[tuple(sorted(edge))]["sites"]) for edge in directed])
+    def test_provider_limits_and_build_revision(self) -> None:
+        """Reject invalid workloads and unexpected Core builds before submission."""
+        with (
+            patch.dict(
+                "os.environ", EQE_MAX_CIRCUITS="2000", EQE_MAX_SHOTS_PER_CIRCUIT="100", EQE_MAX_SHOTS_PER_JOB="199999"
+            ),
+            self.assertRaisesRegex(ValueError, "site limits"),
+        ):
+            check_limits("eqe", 2000, rehearsal=False)
+        with self.assertRaisesRegex(ValueError, "Rehearsal"):
+            check_limits("emerald", 16, rehearsal=True)
+        with patch("programs.distribution") as installed, self.assertRaisesRegex(RuntimeError, CORE):
+            installed.return_value.read_text.return_value = "{}"
+            check_build("mqt-core")
 
-    def test_fixed_plan_keeps_batch_and_shot_counts(self):
-        eqe = dict(max_circuits=2000, max_shots_per_job=200000, max_shots_per_circuit=100)
-        result = choose_workload(2000, eqe, shots_per_circuit=100, fixed_batch_size=100)
-        self.assertEqual(result["batch_sizes"], [100] * 20)
-        self.assertEqual(result["shots_per_device"], 200000)
-        with self.assertRaises(ValueError):
-            choose_workload(2000, {**eqe, "max_shots_per_job": 9999}, shots_per_circuit=100, fixed_batch_size=100)
-        with self.assertRaises(ValueError):
-            choose_workload(2001, eqe, shots_per_circuit=100, fixed_batch_size=100)
-        with self.assertRaises(ValueError):
-            choose_workload(2000, eqe, shots_per_circuit=101, fixed_batch_size=100)
+    def test_full_device_targets(self) -> None:
+        """Preserve the device topology, including inactive sites."""
+        for label, placeable in (("eqe", 52), ("emerald", 54)):
+            snapshot = json.loads((Path(__file__).parent / "rehearsal" / f"{label}-snapshot.json").read_bytes())
+            target = offline_target(snapshot).target
+            self.assertEqual(len(target.sites), 54)
+            self.assertEqual(len(target.placeable_sites), placeable)
+            self.assertEqual(len(target.couplings), len(snapshot["coupling_map"]))
 
-    def test_braket_verbatim_scope_and_physical_readout(self):
+    def test_match_inputs_across_devices_allow_different_routes(self) -> None:
+        """Compare compiler inputs independently of the chosen routes."""
+        first = {
+            "seed": 7,
+            "shadows": 1,
+            "shots": SHOTS,
+            "Q_save": [[1]],
+            "native_circuits": [{"index": 0, "source_ir_sha256": "same", "cz": 41}],
+        }
+        other = {**first, "native_circuits": [{"index": 0, "source_ir_sha256": "same", "cz": 62}]}
+        self.assertEqual(compare_inputs(first, other), {"matched_inputs": 1, "different_cz_counts": 1})
+        other["native_circuits"][0]["source_ir_sha256"] = "different"
+        with self.assertRaisesRegex(ValueError, "compiler inputs"):
+            compare_inputs(first, other)
+
+    def test_readout_and_input_order_for_every_basis_state(self) -> None:
+        """Restore wire and input order across both single and grouped submissions."""
+        backend = DDSIMBackend(6)
+        programs = []
+        expected = []
+        for n in range(64):
+            with qp.tape.QuantumTape(shots=SHOTS) as tape:
+                for wire in range(6):
+                    if (n >> wire) & 1:
+                        qp.X(wire)
+                qp.counts()
+            source = QCProgram.from_pennylane(tape, wires=range(6))
+            programs.append(compile_program(source, target=backend.target_environment))
+            expected.append({format(n, "06b")[::-1]: SHOTS})
+
+        for group, sizes in ((None, [64]), (16, [16] * 4)):
+            with TemporaryDirectory() as tmp:
+                run = Path(tmp)
+
+                def event(name: str, *, run: Path = run, **_kwargs: object) -> None:
+                    if name == "batch_counts_received":
+                        self.assertFalse((run / "accepted-jobs.jsonl").exists())
+
+                result = execute(run, backend, programs, event, group)
+                counts = result["output"]
+                self.assertEqual(counts, expected)
+                self.assertEqual(result["batch_sizes"], sizes)
+                receipts = records(run / "accepted-jobs.jsonl")
+                self.assertEqual([r["first_program"] for r in receipts], list(range(0, 64, group or 64)))
+                validate_counts(counts, 64)
+                counts[-1]["111111"] -= 1
+                with self.assertRaises(ValueError):
+                    validate_counts(counts, 64)
+
+    def test_report_rejects_missing_or_duplicate_submissions(self) -> None:
+        """Require exactly one receipt per contiguous group."""
+        rows = [{"job_id": name, "first_program": i * 100, "programs": 100} for i, name in enumerate("ab")]
+        self.assertEqual(check_groups(rows, [100, 100], 200), ["a", "b"])
+        for bad in (rows[:1], rows[::-1], [rows[0], {**rows[1], "job_id": "a"}]):
+            with self.assertRaises(ValueError):
+                check_groups(bad, [100, 100], 200)
+
+    def test_offline_audit_rechecks_the_layout_and_source(self) -> None:
+        """Check overlapping compilation and audit the ordered payloads against a serial replay."""
+        example = UPSTREAM / "examples/hybrid_quantum_algorithms/Quantum_Monte_Carlo_Chemistry"
+        with TemporaryDirectory() as tmp, patch.object(sys, "path", [str(example), *sys.path]):
+            corpus = Path(tmp)
+            ready = Barrier(2, timeout=10)
+
+            def compile_together(source: QCProgram, **kwargs: object) -> CompiledProgram:
+                ready.wait()
+                return compile_program(source, **kwargs)
+
+            with patch("mqt.core.mlir.compile_program", compile_together):
+                programs, manifest, snapshot = prepare("eqe", None, 2, lambda *_: None)
+            first, second = manifest["native_circuits"]
+            self.assertLessEqual(first["generation_end_ns"], second["generation_start_ns"])
+            self.assertLessEqual(
+                max(first["compile_start_ns"], second["compile_start_ns"]), min(first["end_ns"], second["end_ns"])
+            )
+            archive(corpus, manifest, snapshot, programs)
+            saved = json.loads((corpus / "manifest.json").read_bytes())
+            report = validate_prepared(corpus, saved, "eqe")
+            self.assertEqual(report, {"verified_circuits": 2, "placeable_sites": 52})
+            bits = saved["artifacts"][0]["result_layout"]["bits"]
+            bits[0], bits[1] = bits[1], bits[0]
+            with self.assertRaisesRegex(ValueError, "readout layout"):
+                validate_prepared(corpus, saved, "eqe")
+            saved["native_circuits"][0]["source_ir_sha256"] = ""
+            with self.assertRaisesRegex(ValueError, "compiler input"):
+                validate_prepared(corpus, saved, "eqe")
+
+    def test_braket_verbatim_scope_and_physical_readout(self) -> None:
+        """Check the verbatim boundary and the final physical measurements."""
         source = 'OPENQASM 3;\ninclude "stdgates.inc";\nbit[2] c;\nprx(1.0, 0.0) $1;\ncz $1, $2;\n'
-        readout = 'c[0] = measure $1;\nc[1] = measure $2;\n'
+        readout = "c[0] = measure $1;\nc[1] = measure $2;\n"
         # Native output form from the provider's WrapsSingleAndBatchedNativePrograms test.
-        wrapped = 'OPENQASM 3;\nbit[2] c;\n#pragma braket verbatim\nbox {\nprx(1.0, 0.0) $1;\ncz $1, $2;\n}\n'
-        verify_emerald(source + readout, wrapped + readout)
+        wrapped = "OPENQASM 3;\nbit[2] c;\n#pragma braket verbatim\nbox {\nprx(1.0, 0.0) $1;\ncz $1, $2;\n}\n"
+        first, second = source + readout, (source + readout).replace("1.0", "2.0")
+        a, b = wrapped + readout, (wrapped + readout).replace("1.0", "2.0")
+        verify_emerald([[first, second], [second]], [[b], [a, b]])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            verify_emerald([[first, second], [second]], [[b], [b, a]])
         with self.assertRaisesRegex(ValueError, "outside"):
-            verify_emerald(source + readout, wrapped.replace('cz $1, $2;\n}', '}\ncz $1, $2;') + readout)
+            verify_emerald([[first]], [[a.replace("cz $1, $2;\n}", "}\ncz $1, $2;")]])
         with self.assertRaisesRegex(ValueError, "terminal readout"):
-            verify_emerald(source + readout, wrapped + readout.replace('measure $2;', 'measure $1;'))
-
-    def test_wire_verification_covers_every_program_of_every_batch(self):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp)
-            artifacts, submitted = [], []
-            for index in range(3):
-                instructions = [{"name": "measure", "locus": [H3_EQE_SITES[index]]}]
-                filename = f"shadow_{index}.json"
-                raw = json.dumps({"instructions": instructions}).encode()
-                (path / filename).write_bytes(raw)
-                artifacts.append(dict(file=filename, sha256=sha256(raw).hexdigest()))
-                submitted.append(instructions)
-            manifest = dict(molecule={"molecule": "H3+"}, artifacts={"eqe": artifacts},
-                            devices={"eqe": {"device_id": "iqm.default"}})
-            raw = json.dumps(manifest).encode()
-            (path / "manifest.json").write_bytes(raw)
-
-            def receipt(job, first, programs):
-                items = [dict(program_index=offset, corpus_index=first + offset,
-                              payload_sha256=artifacts[first + offset]["sha256"]) for offset in range(programs)]
-                return json.dumps(dict(manifest_sha256=sha256(raw).hexdigest(), device="iqm.default", job_id=job,
-                                       first_program=first, programs=programs, circuits=items)) + "\n"
-
-            receipts, wire = path / "accepted-jobs.jsonl", path / "wire-programs.jsonl"
-            receipts.write_text(receipt("a", 0, 2) + receipt("b", 2, 1))
-            wire.write_text(json.dumps(submitted[:2]) + "\n" + json.dumps(submitted[2:]) + "\n")
-            checked = verify(path, path, "eqe")
-            self.assertEqual((checked["verified_circuits"], checked["job_ids"]), (3, ["a", "b"]))
-            wire.write_text(json.dumps(submitted[:2]) + "\n")
-            with self.assertRaisesRegex(ValueError, "one captured request for every accepted batch"):
-                verify(path, path, "eqe")
-            wire.write_text(json.dumps(submitted[:1]) + "\n" + json.dumps(submitted[2:]) + "\n")
-            with self.assertRaisesRegex(ValueError, "matching size"):
-                verify(path, path, "eqe")
-            wire.write_text(json.dumps(submitted[1::-1]) + "\n" + json.dumps(submitted[2:]) + "\n")
-            with self.assertRaisesRegex(ValueError, "IQM changed compiled circuit"):
-                verify(path, path, "eqe")
-
-    def test_six_wire_payloads_match_and_swapped_readout_is_rejected(self):
-        source = QuantumCircuit(6, 6)
-        source.h(0)
-        source.cx(0, 3)
-        source.x(5)
-        source.measure(range(6), range(6))
-        ir = QCProgram.from_qiskit(source).ir
-        eqe = tuple((int(name[2:]) - 1, name) for name in H3_EQE_SITES)
-        emerald = tuple((site, str(site)) for site in H3_EMERALD_SITES)
-        targets, mappings, artifacts = {}, {}, {}
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for label, sites, fmt in (("eqe", eqe, "IQM_JSON"), ("emerald", emerald, "QASM3")):
-                mapping = tuple(index for index, _ in sites)
-                edges = tuple(tuple(mapping[q] for q in edge) for edge in H3_LADDER)
-                mappings[label] = (mapping, {}, {})
-                targets[label] = (sites, edges, fmt, 7)
-                spans, _, compiled = compile_in_worker(ir, targets[label], label == "eqe")
-                baseline_spans, _, baseline = compile_in_worker(ir, targets[label], label == "eqe", trace=False)
-                self.assertEqual([name for name, _, _ in spans], ["compile_program()", "serialize_program()"])
-                self.assertEqual(baseline_spans, [])
-                self.assertEqual(baseline, compiled)
-                payload, metadata, native_ir = compiled
-                if label == "eqe":
-                    reference_ir = native_ir
-                (root / label).write_text(payload)
-                artifacts[label] = [dict(metadata, file=label, format=fmt)]
-            records = [{"index": 0}]
-            archive_native(root, [reference_ir], records, targets["eqe"], mappings["eqe"][0])
-            manifest = {
-                "molecule": {"molecule": "H3+", "num_qubits": 6}, "shots": 128, "seed": 7, "Q_save": [None],
-                "validation": "post-run",
-                "native_circuits": records,
-                "native_qpy_sha256": sha256((root / "native.qpy").read_bytes()).hexdigest(),
-                "common_connectivity": H3_LADDER,
-                "devices": {label: dict(mapping=mappings[label][0], mapping_names=[name for _, name in settings[0]])
-                            for label, settings in targets.items()},
-                "artifacts": artifacts,
-            }
-            manifest["devices"]["emerald"]["device_id"] = "amazon.braket.iqm.emerald"
-            for label, entries in artifacts.items():
-                entries[0]["sha256"] = sha256((root / label).read_bytes()).hexdigest()
-            manifest_path = root / "manifest.json"
-            manifest_path.write_text(json.dumps(manifest))
-            audit = validate_prepared(root)
-            self.assertEqual((audit["verified_circuits"], audit["readout_states_per_circuit"]), (1, 64))
-            study = Path(__file__).resolve().parent
-            samples = []
-            for attempt in ("first", "repeat"):
-                result = root / attempt
-                subprocess.run([sys.executable, str(study / "run_precompiled.py"), "--simulate",
-                                "--backend", "emerald", "--corpus", str(root), "--output", str(result),
-                                "--orchestrator", str(study)], check=True)
-                samples.append(json.loads((result / "measurements.json").read_text())["output"])
-            self.assertEqual(samples[0], samples[1])
-            circuit = json.loads((root / "eqe").read_text())
-            readouts = [op for op in circuit["instructions"] if op["name"] == "measure"]
-            loci = [op["locus"] for op in readouts]
-            loci[0][0], loci[-1][-1] = loci[-1][-1], loci[0][0]
-            (root / "eqe").write_text(json.dumps(circuit))
-            with self.assertRaisesRegex(ValueError, "Payload hash mismatch"):
-                validate_prepared(root)
-            artifacts["eqe"][0]["sha256"] = sha256((root / "eqe").read_bytes()).hexdigest()
-            manifest_path.write_text(json.dumps(manifest))
-            with self.assertRaisesRegex(ValueError, "logical measurement differs"):
-                validate_prepared(root)
+            verify_emerald([[first]], [[a.replace("measure $2;", "measure $1;")]])

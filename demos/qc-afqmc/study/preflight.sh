@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 # Check what a run needs from this site before anything waits in a queue for hours.
 # Every check runs and is timed; the summary says what to fix. Usage: study.sh preflight
 #   STUDY_PREFLIGHT_JOBS=0       login-node checks only, no test jobs
-#   STUDY_PREFLIGHT_EMERALD=0    skip Emerald (H2 on EQE1 only)
 #   STUDY_PREFLIGHT_WAIT_SECONDS how long to wait for the test jobs (default 1800)
 set -uo pipefail
 study=$(cd "${1:?Pass the study directory}" && pwd -P)
-cd "$study"
+cd "$study" || exit 1
+# shellcheck source=/dev/null
 source "$study/site.env"
+# shellcheck source=slurm-stage.sh
 source "$study/orchestrator/demos/qc-afqmc/study/slurm-stage.sh"
 export PATH="$HOME/.local/bin:$PATH"
 rehearsal=${STUDY_REHEARSAL:-0}
-emerald=${STUDY_PREFLIGHT_EMERALD:-1}
 mkdir -p "$study/logs"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 report="$study/logs/preflight-$stamp.tsv"
@@ -35,7 +43,7 @@ check() {
 
 tools() {
     local missing=() tool have
-    for tool in git uv sbatch srun scontrol sinfo squeue scancel sha256sum timeout flock tar zstd curl awk diff; do
+    for tool in git uv sbatch srun scontrol sinfo squeue scancel sha256sum timeout curl awk diff; do
         command -v "$tool" > /dev/null || missing+=("$tool")
     done
     if ((${#missing[@]})); then echo "not on PATH: ${missing[*]}"; return 1; fi
@@ -48,7 +56,7 @@ tools() {
 
 site() {
     local name missing=()
-    for name in STUDY_PARTITION STUDY_NODE_CORES STUDY_NODE_MEMORY_GB STUDY_MAX_WALLTIME_MINUTES; do
+    for name in STUDY_PARTITION STUDY_NODE_CORES STUDY_NODE_MEMORY_GB; do
         [[ -n ${!name:-} ]] || missing+=("$name")
     done
     if [[ $rehearsal != 1 ]]; then
@@ -57,7 +65,7 @@ site() {
         done
     fi
     if [[ -n ${STUDY_MODULE_INIT:-} ]]; then
-        for name in STUDY_MODULE_PATH STUDY_MODULES_RUN STUDY_MODULES_MPI; do [[ -n ${!name:-} ]] || missing+=("$name"); done
+        for name in STUDY_MODULE_PATH STUDY_MODULES_RUN; do [[ -n ${!name:-} ]] || missing+=("$name"); done
         [[ -r $STUDY_MODULE_INIT ]] || { echo "STUDY_MODULE_INIT is not readable: $STUDY_MODULE_INIT"; return 1; }
         [[ -d $STUDY_MODULE_PATH ]] || { echo "STUDY_MODULE_PATH is not a directory: $STUDY_MODULE_PATH"; return 1; }
     fi
@@ -90,10 +98,8 @@ resource() {
 
 environment() {
     (
-        study_runtime mpi > /dev/null || exit 1
         study_runtime > /dev/null || exit 1
-        # The MPI library may load on compute nodes only; the test job with MPI reports it.
-        echo "modules load, $(python -VV 2>&1 | head -n 1); MPI ranks started by ${STUDY_MPI_LAUNCH:-mpirun}"
+        echo "modules load, $(python -VV 2>&1 | head -n 1)"
     )
 }
 
@@ -119,7 +125,7 @@ limits() {
     for name in EQE_MAX_CIRCUITS EQE_MAX_SHOTS_PER_JOB EQE_MAX_SHOTS_PER_CIRCUIT; do [[ -n ${!name:-} ]] || missing+=("$name"); done
     if ((${#missing[@]})); then echo "set before submitting (confirmed EQE1 limits): ${missing[*]}"; return 2; fi
     if ((EQE_MAX_CIRCUITS < 2000 || EQE_MAX_SHOTS_PER_JOB < 200000 || EQE_MAX_SHOTS_PER_CIRCUIT < 100)); then
-        echo "the limits you set do not admit the single EQE1 job of h2-eqe-full (2,000 circuits, 200,000 shots)"; return 2
+        echo "the limits you set do not admit the single EQE1 job of h3plus-queued-full (2,000 circuits, 200,000 shots)"; return 2
     fi
     echo "EQE1 limits admit every protocol: $EQE_MAX_CIRCUITS circuits and $EQE_MAX_SHOTS_PER_JOB shots per job"
 }
@@ -168,13 +174,6 @@ admits() {
     return "${PIPESTATUS[0]}"
 }
 
-layout() {
-    local flags
-    flags=$(bash "$study_code/walker-layout.sh" "$study" 1200) || { echo 'Slurm validated no layout for 1,200 walkers (details in the log)'; return 1; }
-    echo "1,200 walkers: $flags (minutes)"
-}
-
-# Submit a test job, wait for it, and print what its steps reported.
 job() {
     local id deadline log events lines rows
     id=$(sbatch --parsable --export=ALL --partition="$STUDY_PARTITION" ${STUDY_EXCLUDE_NODES:+--exclude="$STUDY_EXCLUDE_NODES"} "$@") || { echo 'sbatch refused the test job (details in the log)'; return 1; }
@@ -185,13 +184,16 @@ job() {
     events="$study/logs/paired-preflight-$id.attempt-0.events.tsv"
     while ! grep -q '^batch_exit' "$events" 2> /dev/null; do
         # A job that Slurm no longer lists has ended. No answer from Slurm says nothing: ask again.
-        if rows=$(squeue --noheader -o '%i' 2>> "$detail") && ! awk '{print $1}' <<< "$rows" | grep -qx "$id"; then break; fi
+        if rows=$(squeue --noheader -o '%i' 2>> "$detail") &&
+            ! awk -v id="$id" '$1 == id { found = 1 } END { exit !found }' <<< "$rows"; then
+            break
+        fi
         if (($(date +%s) > deadline)); then echo "job $id is still queued or running; read $log when it has finished"; return 2; fi
         sleep 10
     done
     for _ in 1 2 3 4 5 6; do if grep -q '^batch_exit' "$events" 2> /dev/null; then break; fi; sleep 5; done
     # -a: a stray NUL byte from a launcher makes grep treat the log as binary and print nothing.
-    lines=$(grep -ah '^preflight-job\|^imports:\|^cores:\|^device \|^pause:\|^mpi:\|^network:' "$log" 2> /dev/null | tr -d '\0' | tr '\n' ';')
+    lines=$(grep -ah '^preflight-job\|^imports:\|^device \|^pause:\|^network:' "$log" 2> /dev/null | tr -d '\0' | tr '\n' ';')
     cat "$log" >> "$detail" 2> /dev/null
     if ! grep -q '^batch_exit' "$events" 2> /dev/null; then echo "job $id left no exit mark; see $log. $lines"; return 1; fi
     if [[ $(awk -F '\t' '$1 == "batch_exit" {print $4}' "$events") != 0 ]]; then echo "job $id failed; see $log. $lines"; return 1; fi
@@ -201,8 +203,6 @@ job() {
     echo "job $id: $lines"
 }
 
-# Propagation may land on any allowed node, and nodes of one partition can differ. Test every
-# allowed node that is free now in one MPI job, and say which ones stayed untested.
 # The EQE1 and Emerald arms of a paired run take one whole node each. They start together only
 # if two nodes are idle; with one, Slurm runs them one after the other.
 parallel_nodes() {
@@ -213,31 +213,6 @@ parallel_nodes() {
     if ((count >= 2)); then echo "$count idle nodes ($idle): both arms can start together"; return 0; fi
     echo "${count} idle node(s)${idle:+ ($idle)}: the EQE1 and Emerald arms would run one after the other. Submit a paired run when two nodes are idle (sinfo -N -p $STUDY_PARTITION)"
     return 2
-}
-
-mpi_nodes() {
-    local rows free busy count need text status=0  # need: nodes of the full propagation layout
-    rows=$(study_nodes) || { echo 'sinfo or scontrol failed'; return 1; }
-    free=$(awk '$2 ~ /^(idle|mixed)/ {print $1}' <<< "$rows" | paste -sd, -)
-    busy=$(awk '$2 !~ /^(idle|mixed)/ {print $1}' <<< "$rows" | paste -sd, -)
-    count=$(awk -F, '{print NF}' <<< "$free")
-    if ((count < 2)); then
-        # Nothing to choose from: let Slurm pick two nodes when they come free.
-        job --nodes=2 --ntasks=4 --ntasks-per-node=2 "$study_code/preflight.sbatch" "$study" mpi
-        return
-    fi
-    text=$(job --nodes="$count" --ntasks=$((2 * count)) --ntasks-per-node=2 --nodelist="$free" --time=00:30:00 \
-        "$study_code/preflight.sbatch" "$study" mpi) || status=$?
-    need=$(awk -F '\t' '$1 == "Slurm admits propagation"' "$report" | grep -o -- '--nodes=[0-9]*' | cut -d= -f2)
-    if [[ $status == 0 && -n $busy ]]; then
-        text+=" Not tested, in use by other jobs: $busy."
-        if [[ -n $need ]] && ((count < need)); then
-            text+=" The full propagation takes $need nodes and only $count are tested: run preflight again when more are free, or add the untested ones to STUDY_EXCLUDE_NODES"
-            status=2
-        fi
-    fi
-    echo "$text"
-    return "$status"
 }
 
 echo "Preflight of $study ($(date -u +%Y-%m-%dT%H:%M:%SZ)); details in $detail"
@@ -253,18 +228,15 @@ gres=()
 if [[ $rehearsal != 1 ]]; then
     gres=(--gres="${STUDY_EQE_GRES:-}")
     check 'EQE1 limits' limits
-    if [[ $emerald == 1 ]]; then check 'AWS credentials and bucket' aws_credentials; fi
+    check 'AWS credentials and bucket' aws_credentials
+    check 'two idle nodes for the paired arms' parallel_nodes
+    check 'Slurm admits Emerald' admits emerald --time="${STUDY_MEASURE_TIME:-2-00:00:00}" \
+        "$study_code/measure.sbatch" "$study"
 fi
-check 'Slurm admits preparation' admits prepare ${gres[@]+"${gres[@]}"} --cpus-per-task=2 --time="${STUDY_PREP_TIME:-1-00:00:00}" \
-    "$study_code/prepare.sbatch" "$study" "$study/runs"
-check 'Slurm admits measurement' admits measure ${gres[@]+"${gres[@]}"} --time="${STUDY_MEASURE_TIME:-2-00:00:00}" \
+check 'Slurm admits EQE1' admits eqe "${gres[@]}" --time="${STUDY_MEASURE_TIME:-2-00:00:00}" \
     "$study_code/measure.sbatch" "$study"
-if [[ $rehearsal != 1 && $emerald == 1 ]]; then check 'two idle nodes for the paired arms' parallel_nodes; fi
-check 'Slurm admits propagation' layout
 if [[ ${STUDY_PREFLIGHT_JOBS:-1} == 1 ]]; then
-    STUDY_PREFLIGHT_EMERALD=$emerald check 'test job next to the QPU' job ${gres[@]+"${gres[@]}"} --cpus-per-task=2 \
-        "$study_code/preflight.sbatch" "$study" qpu
-    check 'test job with MPI on every free node' mpi_nodes
+    check 'test job' job "${gres[@]}" --cpus-per-task=2 "$study_code/preflight.sbatch" "$study"
 fi
 echo
 if ((failed)); then

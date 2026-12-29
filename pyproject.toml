@@ -72,6 +72,13 @@ docstring-code-format = true
   "T20",
 ]  # Sphinx configuration names are prescribed.
 "demos/**" = [ "INP001" ]
+# The study tools run on login nodes too. Load the native stack only in commands that need it.
+"demos/qc-afqmc/study/{measure,programs,verify_wire,preflight_probe}.py" = [ "PLC0415" ]
+"demos/qc-afqmc/study/{audit,braket_timestamps,pipeline_timings,preflight_probe,propagation_progress,submit_stage}.py" = [
+  "T201",
+]  # CLI output.
+# The offline tests run under unittest in the installed application, which has no pytest dependency.
+"demos/qc-afqmc/study/test_*.py" = [ "PT009", "PT027" ]
 "noxfile.py" = [ "T20" ]
 
 [tool.ruff.lint.flake8-copyright]
@@ -102,6 +109,8 @@ future-annotations = true
 
 [tool.ruff.per-file-target-version]
 "deploy/spack/**/*.py" = "py313"  # Site Spack interpreters need not match the application Python.
+# These reports are also useful outside the study environment on login nodes.
+"demos/qc-afqmc/study/{pipeline_timings,propagation_progress}.py" = "py313"
 
 
 [tool.pyproject-fmt]

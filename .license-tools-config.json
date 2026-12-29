@@ -11,6 +11,7 @@
     ".yaml": "POUND_STYLE",
     ".toml": "POUND_STYLE",
     ".conf": "POUND_STYLE",
+    ".sbatch": "POUND_STYLE",
     ".service": "POUND_STYLE",
     ".socket": "POUND_STYLE",
     ".lua": "DASH_STYLE",

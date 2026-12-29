@@ -105,6 +105,11 @@ repos:
     hooks:
       - id: shellcheck
         priority: 0
+      - id: shellcheck
+        name: ShellCheck Slurm batch scripts
+        types: [file]
+        files: \.sbatch$
+        priority: 0
 
   ## Format configuration files with prettier
   - repo: https://github.com/rbubley/mirrors-prettier

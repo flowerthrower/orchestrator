@@ -1,92 +1,105 @@
-# BEAST paired AFQMC study
+# H₃⁺ measurement study on BEAST
 
-Everything the paired hardware study adds to the AFQMC demo. A site bundle pins one
-commit of this repository, supplies `site.env` (partition, QPU resource, modules, node
-shape, device addresses) and starts `study.sh`; nothing in this directory names a site.
+How long does it take to go from the H₃⁺ model to all the shadow counts for
+QC-AFQMC? Two independent Slurm jobs run the same seeded workload. Each builds
+the trial state, generates the shadows, compiles for the device it opened and
+submits all programs through MQT Core. Neither job waits for the other.
 
-| File | Purpose |
-| --- | --- |
-| `install.sh` | Fetch the providers of `sources.lock` and build the environment; phases are timed |
-| `study.sh` | Driver: `preflight`, `plan`, `submit`, `report`, `resume` for every protocol |
-| `preflight.sh`, `preflight.sbatch`, `preflight_probe.py` | Site checks and two short test jobs; no quantum job unless `STUDY_PREFLIGHT_EQE_JOBS=1` asks whether EQE1 waits between jobs |
-| `prepare.sbatch`, `prepare_paired.py`, `plan_paired_run.py` | Compile one corpus for both devices, or for one device inside an arm of a queued run, and fix the batch plan |
-| `measure.sbatch`, `run_precompiled.py`, `submit_stage.py` | Submit the prepared payloads, wait, save the raw counts of each batch in one file, resume. One batch at a time with a status query per second, or (`h3plus-queued-*`) every batch first and the driver's own wait |
-| `propagate.sbatch`, `walker-layout.sh`, `propagation_progress.py` | MPI propagation with `../run.py`, its walker checkpoints and its node layout; progress and speed per node of a running job |
-| `trace_control.py`, `verify_wire.py` | Traced-against-untraced control and the outgoing-payload check |
-| `pipeline_timings.py`, `plot_timings.py`, `audit.py` | Slurm timings, the event browser and the audit of a finished run |
-| `slurm-stage.sh` | Stage marks, node snapshots and the source pins shared by all batch scripts |
-| `sources.lock` | Provider packages, versions, commits and repositories this revision was validated with |
-| `offline_device.py`, `rehearsal/` | Simulator stand-ins for `STUDY_REHEARSAL=1` and the tests |
+| Run                                      | Full study        | Smoke test      | Timer starts at         |
+| ---------------------------------------- | ----------------- | --------------- | ----------------------- |
+| EQE1 at LRZ (`eqe-single`)               | 1 × 2,000         | 1 × 16          | Start of the Slurm step |
+| IQM Emerald on Amazon Braket (`emerald`) | Expected 20 × 100 | Expected 1 × 16 | Start of the Slurm step |
+| EQE1 replay (`eqe`)                      | 20 × 100          | 4 × 4           | First submission        |
 
-The H3+ model and trial optimiser live in the AFQMC examples submodule
-(`../upstream`, `afqmc/h3plus.py`). The provider traces live in the provider
-repositories named in `sources.lock`.
+Every circuit gets 100 shots. The full study therefore uses 400,000 shots on
+EQE1 including the replay and 200,000 on Emerald. All timers stop once the last
+histogram is available in AFQMC wire order. Compare batching strategies using
+the submission-to-counts times. The replay reuses the EQE1 programs and session.
 
-Tests: `python -m pytest demos/qc-afqmc/study` in the demo environment.
+## Run the study
 
-## Changes
+Use the site bundle's directory with `site.env`, its launchers and the pinned
+`orchestrator/` checkout, including the AFQMC examples submodule. Update the
+checkout and `orchestrator.rev` together if the site pins the revision.
+`install.sh` fetches the commits in [sources.lock](sources.lock) and builds MQT
+Core, the instrumented QDMI devices and the bundled AWS SDK for C++. The Braket
+pin combines the study's tracing with upstream support for IQM PRX and readout
+fidelities. Rerun both install steps on an existing site bundle. The sources
+step reuses a clean Braket checkout and leaves its remote intact. Run the build
+inside a CPU allocation.
 
-Commit `78fab454` of this branch is the last one before these changes. Check it out
-to resume, report or audit the runs of 17 to 21 December 2026: this revision no
-longer reads their count files and controls.
+```bash
+bash install.sh sources
+bash install.sh build
+bash study.sh preflight
+bash study.sh plan runs/h3-test h3plus-queued-smoke
+```
 
-23 December 2026, for the queued rerun:
+Preflight checks the site, credentials and devices. Only the optional
+`STUDY_PREFLIGHT_EQE_JOBS=1` probe submits four small EQE1 jobs. For a Slurm
+rehearsal without provider access, set `STUDY_REHEARSAL=1` for preflight and the
+smoke run. This exercises the two EQE1 windows with local sampling.
 
-- **Versions.** MQT Core 4.3.0 from its wheel, QDMI-on-IQM 1.7.0, Amazon Braket QDMI
-  1.5.0, AWS SDK for C++ 1.11.949, on Orchestrator main of that day.
+**Hardware submissions consume QPU time and incur charges.** Check the smoke
+report before submitting the full run. Run each report after both jobs exit.
 
-28 December 2026:
+```bash
+bash study.sh submit runs/h3-test h3plus-queued-smoke
+bash study.sh report runs/h3-test h3plus-queued-smoke
 
-- **MQT Core from main.** `sources.lock` names a commit of MQT Core's main branch
-  (4.3.1.dev0, after release 4.3.0). The installer builds it from source against
-  the compiler SDK 23.1.8 and puts it in place of the release the lock file names.
-  Preparation and measurement refuse any other build.
-- **Queued arms run end to end.** In `h3plus-queued-smoke` and `h3plus-queued-full`
-  the EQE1 arm and the Emerald arm no longer share a preparation job. Each builds
-  the circuits, compiles them for its own device (`prepare_paired.py --device`),
-  fixes the batch plan, submits and collects in one job, with the stages `compile`,
-  `plan` and `srun` in its stage marks. The circuits are in `corpus-eqe` and
-  `corpus-emerald`. The single EQE1 job reuses `corpus-eqe`. The audit checks that
-  both preparations built the same circuits (`same_circuits` in `audit.json`).
-- **CZ operand order.** The order of the operands of each CZ of the H₃⁺ ladder is
-  now a constant (`H3_DIRECTED`). Before, a paired preparation read it from the
-  EQE1 target and gave Emerald the same. The constant is the order EQE1 advertised
-  in every run so far; preparation stops if EQE1 advertises another.
-- **Versions.** Orchestrator main of that day (newer locked Python packages) and
-  Amazon Braket QDMI main after 1.5.0 (1.5.1.dev0), which reads a program set's
-  results from S3 while the task still runs. The driver records the listing
-  (`s3.ListObjectsV2`), each early read (`s3.GetObject.early`) and each reuse at
-  collection (`early_result_reused`). The other versions are unchanged: they are
-  the newest releases.
-- **Installer.** The environment installs the demo's `runtime` dependency group,
-  which upstream introduced.
-- **PennyLane.** Upstream's lock file now holds 0.46.0.dev46, which removed
-  `QuantumTape.expand`. The preparation uses `qml.transforms.decompose` in its
-  place; the circuits are byte-identical to those from 0.45.1.
-- **Report.** A report lists only the arms that were submitted.
-- **Preflight.** The EQE1 wait probe sends a gate and a measurement and names a
-  failed job as failed. The check of the IQM token's expiry is gone: the device
-  test opens EQE1 with the token anyway. A new check warns unless two nodes are
-  idle, which the EQE1 and Emerald arms need to start together.
-- **Protocols added.** `h3plus-queued-smoke` and `h3plus-queued-full`: every batch
-  of an arm is submitted before the first is collected, the drivers wait in their
-  own way, EQE1 runs the corpus once more as one job, and nothing is propagated.
-- **Counts.** One file per batch (`raw-counts-batch-NNNN.json`) and the event
-  `batch_counts_saved` for it. The reader of one file per circuit is gone.
-- **Control.** A control job holds two circuits. The reader of one-circuit controls
-  and of controls without numbered repetitions is gone.
-- **Drivers as released.** Removed from the Braket driver branch:
-  `QDMI_STUDY_MANUAL_POLL`, which switched off its background polls and downloads,
-  `QDMI_STUDY_REQUIRE_PROGRAM_SET`, which sent one circuit as a program set, and
-  `QDMI_STUDY_CAPABILITIES_FILE`, which wrote the job limits Braket reports to a file.
-  An Emerald arm of the older protocols therefore polls and downloads in the
-  background now, which the December runs did not.
-- **Batch plan.** Batch size and shots are the protocol's own numbers, checked against
-  the EQE1 limits you set. Emerald's reported limits are no longer read, in preflight,
-  preparation or the plan; the driver refuses a job outside them before sending it.
-  `EMERALD_MAX_SHOTS_PER_JOB` is gone.
-- **Preflight.** `STUDY_PREFLIGHT_EQE_JOBS=1` asks EQE1 with four small jobs whether
-  it waits between jobs.
-- **Removed as unused.** The Braket SV1 simulator as a backend of preparation and
-  measurement; in the event browser, the handling of traces from before this study
-  and of illustrative dummy data.
+bash study.sh plan runs/h3 h3plus-queued-full
+bash study.sh submit runs/h3 h3plus-queued-full
+bash study.sh report runs/h3 h3plus-queued-full
+```
+
+Use a fresh directory per submission. An interrupted submission can leave remote
+jobs running before their IDs reach disk. Check the provider before repeating a
+run. Use the original checkout to inspect historical protocols.
+
+## Read the results
+
+Start with `audit.json`. The two preparations must agree on shadow permutations
+and ordered compiler inputs. A seed fixes the search on a given target. MQT Core
+chooses sites and routes on each full device independently, so the number of CZ
+gates can differ. The report shows how often this happens, the totals and the CZ
+counts per actual job.
+
+- Each measurement job reserves eight CPUs. One generator produces seeded
+  shadows in order while four workers compile them with eight mapping trials per
+  circuit. The bounded queue keeps only a few inputs in memory. The study
+  submits all compiled programs together in generation order. Generation and
+  compilation timestamps in the manifest can overlap. Use `preparation_s` for
+  elapsed preparation time.
+- Each primary run uses one `QDMIJob.submit()`. MQT Core splits the workload
+  according to the device limits. Only the EQE1 replay supplies explicit groups.
+  `job.result(max_workers=8)` waits for and reads up to eight jobs at once. A
+  single EQE1 job needs no worker pool. MQT Core returns the histograms in
+  circuit order even when jobs finish out of order. The driver traces show
+  dispatch, waiting and downloads, including background work.
+- Each result directory contains `measure.jsonl` and `measurements.json`.
+  Hardware runs write `accepted-jobs.jsonl` after the counts arrive so reading
+  task IDs cannot delay the first wait. Both EQE1 windows share
+  `eqe-single/native.jsonl`. Emerald has its own native and AWS SDK traces.
+  [braket_timestamps.py](braket_timestamps.py) can attach task events
+  separately.
+- Archives in `corpus-eqe/` and `corpus-emerald/` are written after collection.
+  The report regenerates each input, recompiles against the saved target and
+  checks the exact payload and readout layout. Hardware smoke tests also check
+  the outgoing IQM instructions and Braket verbatim programs.
+
+## Run classical propagation separately
+
+The study ends at measurement. To propagate one set of results later, use the
+same AFQMC revision and pass the result directory to the demo.
+
+```bash
+python orchestrator/demos/qc-afqmc/run.py --stage propagate \
+    --workers 1 --output runs/h3-test/eqe-single
+```
+
+For MPI, use `walker-layout.sh` and `propagate.sbatch` separately.
+`propagation_progress.py` reads walker checkpoints. The measurement jobs and
+their preflight have no walker allocation.
+
+Run the offline tests in the installed environment from this directory with
+`python -m unittest discover`.

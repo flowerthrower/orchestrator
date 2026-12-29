@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 # Fetch the provider sources named in sources.lock and build the study environment.
 # The site bundle's install.sh has checked out this repository and passes its directory.
 #   install.sh STUDY_DIR sources   where GitHub is reachable (login node)
@@ -8,13 +16,15 @@ set -euo pipefail
 study=$(cd "${1:?Pass the site directory}" && pwd -P)
 step=${2:-}
 cd "$study"
+# shellcheck source=/dev/null
 source "$study/site.env"
+# shellcheck source=slurm-stage.sh
 source "$study/orchestrator/demos/qc-afqmc/study/slurm-stage.sh"
 export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$study/logs" "$study/providers"
 marks="$study/logs/install.tsv"
 branch=study/beast-afqmc
-# MQT Core is built from the commit of its main branch in sources.lock, against this compiler SDK.
+# Build the MQT Core revision from sources.lock against this compiler SDK.
 mlir_version=23.1.8
 mlir_url=https://github.com/munich-quantum-software/portable-mlir-toolchain/releases/download/2026.12.21/llvm-mlir_llvmorg-23.1.8_x86_64-unknown-linux-gnu_noassert.tar.zst
 mlir_sha256=7b46ca4ba874b1543511564d8cc6922243be81867d09734c9a8990acc6d647a8
@@ -45,7 +55,7 @@ need_uv() {
 
 # Check out one provider at its locked commit, on a local branch so that uv can fetch it by name.
 provider() {
-    local package=$1 commit=$2 url=$3 directory sdk=0
+    local package=$1 commit=$2 url=$3 directory origin sdk=0
     directory=$(study_provider_dir "$package")
     if [[ $package == aws-sdk-cpp ]]; then sdk=1; fi
     if [[ ! -e $directory ]]; then
@@ -56,16 +66,23 @@ provider() {
             # uv fetches these commits over file:// during the build and needs complete Git objects.
             git clone --no-checkout "$url" "$directory"
         fi
-    elif [[ -L $directory || $(git -C "$directory" config --get remote.origin.url) != "$url" ]] ||
-         [[ -n $(git -C "$directory" status --porcelain --untracked-files=no --ignore-submodules=all) ]]; then
-        echo "$directory exists and is not a clean checkout of $url. Move it away and run this step again." >&2
-        return 1
+    else
+        origin=$(git -C "$directory" config --get remote.origin.url)
+        # Reuse the study fork's checkout without rewriting its remote. Fetch only from the lock.
+        if [[ $package == amazon-braket-qdmi && $origin == https://github.com/flowerthrower/amazon-braket-qdmi-device.git ]]; then
+            origin=$url
+        fi
+        if [[ -L $directory || $origin != "$url" ]] ||
+           [[ -n $(git -C "$directory" status --porcelain --untracked-files=no --ignore-submodules=all) ]]; then
+            echo "$directory is not a clean checkout of $url. Move it away and run this step again." >&2
+            return 1
+        fi
     fi
     if ! git -C "$directory" cat-file -e "$commit^{commit}" 2> /dev/null; then
         if ((sdk)); then
             git -C "$directory" fetch --depth 1 --filter=blob:none origin "$commit"
         else
-            git -C "$directory" fetch origin "$commit"
+            git -C "$directory" fetch "$url" "$commit"
         fi
     fi
     if ((sdk)); then
@@ -78,10 +95,10 @@ provider() {
 }
 
 sources() {
-    local package version commit url
+    local package commit url
     need_uv
     # Descriptor 3 keeps the list away from any command that reads standard input.
-    while read -r package version commit url <&3; do
+    while read -r package _ commit url <&3; do
         if [[ -z $package || $package == \#* ]]; then continue; fi
         timed "sources $package" provider "$package" "$commit" "$url"
     done 3< "$study_code/sources.lock"
@@ -113,15 +130,11 @@ compiler_sdk() {
 installed() {
     # The runner refuses any other provider build, so find a mismatch now.
     (cd "$study_code" && "$study/orchestrator/.venv/bin/python" - << 'PY'
-import json
-from importlib.metadata import distribution
-from run_precompiled import CORE, CORE_VERSION, PROVIDERS
+from programs import PROVIDERS, SOURCES, check_build
 
-for name, version, revision in (("mqt-core", CORE_VERSION, CORE), *PROVIDERS.values()):
-    found = distribution(name)
-    source = json.loads(found.read_text("direct_url.json") or "{}")
-    if found.version != version or source.get("vcs_info", {}).get("commit_id") != revision:
-        raise SystemExit(f"{name}: expected {version} at {revision}, found {found.version} at {source}")
+for name in ("mqt-core", *PROVIDERS.values()):
+    check_build(name)
+    version, revision = SOURCES[name]
     print(f"{name} {version} at {revision}")
 PY
     )
@@ -151,7 +164,7 @@ build() {
     sdk_revision=$(git -C "$sdk" rev-parse HEAD)
     cd "$study/orchestrator"
     timed 'build environment' uv sync --locked --package qc-afqmc --python 3.14
-    # The lock names the release of MQT Core; the study replaces it with the locked commit of main.
+    # Replace the release in uv.lock with the revision from sources.lock.
     timed 'build mqt-core' uv pip install --python .venv/bin/python --no-deps \
         --reinstall-package mqt-core --no-binary mqt-core "mqt-core @ git+file://$study/providers/core@$core"
     timed 'build iqm-qdmi' uv pip install --python .venv/bin/python --no-deps \

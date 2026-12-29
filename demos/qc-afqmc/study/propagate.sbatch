@@ -1,4 +1,12 @@
 #!/bin/bash -l
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 #SBATCH --job-name=paired-propagate
 #SBATCH --nodes=2
 #SBATCH --ntasks=64
@@ -10,19 +18,21 @@
 #SBATCH --output=logs/%x-%j.out
 #SBATCH --open-mode=append
 #SBATCH --requeue
-# The driver adds the site's partition and the walker layout on the command line.
+# Pass the site partition and the output of walker-layout.sh to sbatch.
 
 set -euo pipefail
 study=${1:?Pass the absolute study directory}
 output=${2:?Pass the absolute run output directory}
 cd "$study"
+# shellcheck source=/dev/null
 source "$study/site.env"
+# shellcheck source=slurm-stage.sh
 source "$study/orchestrator/demos/qc-afqmc/study/slurm-stage.sh"
 study_stage_start propagate
 study_runtime mpi
 study_stage_snapshot
 
-revision=$(uv run --no-project --active python - "$output/measurements.json" <<'PY'
+revision=$(python - "$output/measurements.json" <<'PY'
 import json
 import sys
 with open(sys.argv[1]) as stream:
@@ -44,13 +54,18 @@ for file in summary.json results.npz walkers.npz energies.png; do
 done
 
 export AFQMC_WALKER_TIMINGS="$output/walkers-$attempt.json"
-study_mpi_launch
-study_stage_command --label mpirun uv run --no-project --active "${mpi_launch[@]}" \
+# Use PMIx on sites where mpirun cannot launch ranks across nodes.
+if [[ ${STUDY_MPI_LAUNCH:-mpirun} == srun ]]; then
+    mpi_launch=(srun --mpi=pmix --cpu-bind=cores --ntasks="$SLURM_NTASKS")
+else
+    mpi_launch=(mpirun --bind-to core --map-by slot:PE=1 -np "$SLURM_NTASKS")
+fi
+study_stage_command "${mpi_launch[@]}" \
     "$VIRTUAL_ENV/bin/python" -u -m mpi4py \
     "$study/orchestrator/demos/qc-afqmc/run.py" \
     --stage propagate --mpi --output "$output" --checkpoints "$output/checkpoints"
 
-uv run --no-project --active python - "$output" <<'PY'
+python - "$output" <<'PY'
 import json
 import os
 import sys

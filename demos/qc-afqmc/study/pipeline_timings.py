@@ -1,32 +1,62 @@
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 """Collect Slurm and batch timings after the named study jobs have stopped."""
 
 import argparse
+import contextlib
 import csv
-from datetime import datetime, timezone
 import json
+import operator
 import os
-from pathlib import Path
 import re
+import shutil
 import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
 
 
-def accounting(job_ids, earliest_submit):
-    fields = ("JobIDRaw JobName State ExitCode Restarts Submit Eligible Start End ElapsedRaw Planned Reserved "
-              "PlannedCPURAW ResvCPURAW Suspended TimelimitRaw TotalCPU UserCPU SystemCPU CPUTimeRAW AveCPU "
-              "MinCPU AllocCPUS NNodes NodeList MaxRSS")
-    env = {**os.environ, "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"}
+def _sacct(command: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- Fixed arguments and numeric Slurm IDs.
+        command,
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+        env={**os.environ, "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"},
+    )
+
+
+def accounting(job_ids: list[str], earliest_submit: int | None) -> tuple[list[dict[str, str]], str | None]:
+    """Return available Slurm accounting records and any diagnostic from sacct."""
+    fields = (
+        "JobIDRaw JobName State ExitCode Restarts Submit Eligible Start End ElapsedRaw Planned Reserved "
+        "PlannedCPURAW ResvCPURAW Suspended TimelimitRaw TotalCPU UserCPU SystemCPU CPUTimeRAW AveCPU "
+        "MinCPU AllocCPUS NNodes NodeList MaxRSS"
+    )
+    sacct = shutil.which("sacct")
+    if sacct is None:
+        return [], "sacct is unavailable"
     try:
-        supported = subprocess.run(["sacct", "--helpformat"], text=True, capture_output=True, timeout=10, env=env)
-        if supported.returncode:
-            return [], supported.stderr.strip() or "sacct --helpformat failed"
-        available = set(supported.stdout.lower().split())
-        columns = [f for f in fields.split() if f.lower() in available]
-        if "JobIDRaw" not in columns:
-            return [], "sacct does not advertise JobIDRaw"
-        command = ["sacct", "--parsable2", "--duplicates", "-j", ",".join(job_ids), "--format=" + ",".join(columns)]
-        if earliest_submit is not None:
-            command.extend(["--starttime", datetime.fromtimestamp(earliest_submit / 1e9, timezone.utc).strftime("%Y-%m-%d")])
-        result = subprocess.run(command, text=True, capture_output=True, timeout=20, env=env)
+        supported = _sacct([sacct, "--helpformat"], timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [], str(exc)
+    if supported.returncode:
+        return [], supported.stderr.strip() or "sacct --helpformat failed"
+    available = set(supported.stdout.lower().split())
+    columns = [f for f in fields.split() if f.lower() in available]
+    if "JobIDRaw" not in columns:
+        return [], "sacct does not advertise JobIDRaw"
+    command = [sacct, "--parsable2", "--duplicates", "-j", ",".join(job_ids), "--format=" + ",".join(columns)]
+    if earliest_submit is not None:
+        command.extend(["--starttime", datetime.fromtimestamp(earliest_submit / 1e9, UTC).strftime("%Y-%m-%d")])
+    try:
+        result = _sacct(command, timeout=20)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [], str(exc)
     if result.returncode:
@@ -34,9 +64,10 @@ def accounting(job_ids, earliest_submit):
     return list(csv.DictReader(result.stdout.splitlines(), delimiter="|")), None
 
 
-def stage_record(logs, job_id):
+def stage_record(logs: Path, job_id: str) -> dict:
+    """Return the local submission receipt and stage timings in restart order."""
     receipt = next(logs.glob(f"paired-*-{job_id}.submit.tsv"), None)
-    submission = dict((k, int(v)) for k, v in (line.split() for line in receipt.read_text().splitlines())) if receipt else {}
+    submission = {k: int(v) for k, v in (line.split() for line in receipt.read_text().splitlines())} if receipt else {}
     attempts = []
     for path in logs.glob(f"paired-*-{job_id}.attempt-*.events.tsv"):
         stage = path.name.split("-")[1]
@@ -46,8 +77,11 @@ def stage_record(logs, job_id):
         for line in path.read_text().splitlines():
             try:
                 event, utc, uptime, code, *label = line.split("\t")
-                stamp = {"unix_ns": int(utc), "node_uptime_s": float(uptime) if uptime else None,
-                         "exit_code": int(code) if code else None}
+                stamp = {
+                    "unix_ns": int(utc),
+                    "node_uptime_s": float(uptime) if uptime else None,
+                    "exit_code": int(code) if code else None,
+                }
             except ValueError:
                 continue  # A killed batch shell can leave one cut-off mark.
             if event == "payload_start":
@@ -65,36 +99,50 @@ def stage_record(logs, job_id):
         hosts = dict(re.findall(r"\b(NodeList|BatchHost)=(\S+)", snapshot))
         timestamps = dict(re.findall(r"\b(SubmitTime|EligibleTime|AccrueTime|StartTime|LastSchedEval)=(\S+)", snapshot))
         queue = {}
-        for start, end, label in (("SubmitTime","EligibleTime","submit_to_eligible"),
-                                  ("EligibleTime","StartTime","eligible_to_start"),
-                                  ("SubmitTime","StartTime","submit_to_start")):
-            try:
-                queue[label] = (datetime.fromisoformat(timestamps[end]) -
-                                datetime.fromisoformat(timestamps[start])).total_seconds()
-            except (KeyError, ValueError):
-                pass
+        for start, end, label in (
+            ("SubmitTime", "EligibleTime", "submit_to_eligible"),
+            ("EligibleTime", "StartTime", "eligible_to_start"),
+            ("SubmitTime", "StartTime", "submit_to_start"),
+        ):
+            with contextlib.suppress(KeyError, ValueError):
+                queue[label] = (
+                    datetime.fromisoformat(timestamps[end]) - datetime.fromisoformat(timestamps[start])
+                ).total_seconds()
         # Our own marks always exist: the login node's sbatch acknowledgement and the batch shell's first line.
         if "ack_ns" in submission and "batch_start" in events:
             queue["sbatch_ack_to_batch_start"] = (events["batch_start"]["unix_ns"] - submission["ack_ns"]) / 1e9
         local = {}
-        for start, end, label in (("batch_start","payload_start","batch_setup"),
-                                  ("payload_start","payload_exit","payload"),
-                                  ("batch_start","batch_exit","batch_shell")):
+        for start, end, label in (
+            ("batch_start", "payload_start", "batch_setup"),
+            ("payload_start", "payload_exit", "payload"),
+            ("batch_start", "batch_exit", "batch_shell"),
+        ):
             if all(events.get(k, {}).get("node_uptime_s") is not None for k in (start, end)):
                 local[label] = round(events[end]["node_uptime_s"] - events[start]["node_uptime_s"], 2)
-        attempts.append({"restart": attempt, "stage": stage, "events": events, "payloads": payloads,
-                         "node_list": hosts.get("NodeList"), "batch_host": hosts.get("BatchHost"),
-                         "controller_times_utc": timestamps, "queue_seconds": queue, "node_elapsed_seconds": local})
-    attempts.sort(key=lambda a: a["restart"])
+        attempts.append({
+            "restart": attempt,
+            "stage": stage,
+            "events": events,
+            "payloads": payloads,
+            "node_list": hosts.get("NodeList"),
+            "batch_host": hosts.get("BatchHost"),
+            "controller_times_utc": timestamps,
+            "queue_seconds": queue,
+            "node_elapsed_seconds": local,
+        })
+    attempts.sort(key=operator.itemgetter("restart"))
     stage = attempts[-1]["stage"] if attempts else receipt.name.split("-")[1] if receipt else None
     return {"job_id": job_id, "stage": stage, "submission": submission, "attempts": attempts}
 
 
-def main():
+def main() -> None:
+    """Join local stage records with Slurm accounting and emit a JSON report."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("job_ids", nargs="+", help="Numeric job IDs for one arm, including its preparation job")
+    parser.add_argument("job_ids", nargs="+", help="Slurm measurement job IDs")
     parser.add_argument("--logs", type=Path, default=Path("logs"))
-    parser.add_argument("--output", type=Path, help="Write the JSON here once it is complete (default: standard output)")
+    parser.add_argument(
+        "--output", type=Path, help="Write the JSON here once it is complete (default: standard output)"
+    )
     args = parser.parse_args()
     if not all(re.fullmatch(r"[0-9]+", j) for j in args.job_ids):
         parser.error("Expected numeric Slurm job IDs")
@@ -108,26 +156,30 @@ def main():
         if allocation and job["attempts"] and "submit_to_start" not in job["attempts"][-1]["queue_seconds"]:
             try:
                 job["attempts"][-1]["queue_seconds"]["submit_to_start"] = (
-                    datetime.fromisoformat(allocation["Start"]) - datetime.fromisoformat(allocation["Submit"])).total_seconds()
+                    datetime.fromisoformat(allocation["Start"]) - datetime.fromisoformat(allocation["Submit"])
+                ).total_seconds()
                 job["attempts"][-1]["queue_seconds"]["source"] = "sacct"
             except (KeyError, ValueError):
                 pass
     if any(not (j["attempts"] or j["submission"] or j["accounting"]) for j in jobs):
         parser.error("No receipt, stage events or accounting for one or more job IDs")
-    # A stage that was submitted again, to resume or repeat it, is judged by its newest job.
-    latest = {}
-    for job in jobs:
-        latest[job["stage"]] = job
-    for job in jobs:
-        job["superseded"] = latest[job["stage"]] is not job
-    successful = all(j["attempts"] and j["attempts"][-1]["events"].get("batch_exit", {}).get("exit_code") == 0
-                     for j in latest.values())
+    successful = all(
+        j["attempts"] and j["attempts"][-1]["events"].get("batch_exit", {}).get("exit_code") == 0 for j in jobs
+    )
     elapsed_ns = None
     if successful and all("submit_ns" in j["submission"] for j in jobs):
-        elapsed_ns = (max(j["attempts"][-1]["events"]["batch_exit"]["unix_ns"] for j in latest.values()) -
-                      min(j["submission"]["submit_ns"] for j in jobs))
-    report = json.dumps({"jobs": jobs, "sacct_error": error, "all_batch_scripts_succeeded": successful,
-                         "first_sbatch_to_last_batch_exit_ns": elapsed_ns}, indent=2)
+        elapsed_ns = max(j["attempts"][-1]["events"]["batch_exit"]["unix_ns"] for j in jobs) - min(
+            j["submission"]["submit_ns"] for j in jobs
+        )
+    report = json.dumps(
+        {
+            "jobs": jobs,
+            "sacct_error": error,
+            "all_batch_scripts_succeeded": successful,
+            "first_sbatch_to_last_batch_exit_ns": elapsed_ns,
+        },
+        indent=2,
+    )
     if args.output is None:
         print(report)
     else:

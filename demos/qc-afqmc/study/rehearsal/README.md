@@ -1,13 +1,11 @@
-# Rehearsal targets
+# Offline device snapshots
 
-`STUDY_REHEARSAL=1` runs a smoke protocol through Slurm, the compiler, MPI and the
-reports without any quantum device. Preparation then compiles for these saved
-targets instead of asking the providers. Measurement samples the same payloads
-locally: the OpenQASM payloads of Emerald on the DDSIM simulator, the IQM JSON
-payloads of EQE1 with `../offline_device.py`, which also keeps its jobs on disk so
-that an interrupted run can ask for them again.
+The two snapshots record EQE1 and Emerald on 27 November 2026. Tests use them to
+check the full compiler targets, including unavailable sites and CZ edges. Both
+snapshots have CZ fidelities. Only EQE1 has PRX and readout fidelities in these
+recordings. The pinned Braket device now exposes those fields when Emerald
+reports them. The post-run audit uses each run's own target snapshot.
 
-- `eqe-snapshot.json`, `emerald-snapshot.json`: compiler targets recorded from EQE1
-  and Emerald on 27 November 2026. They only need to contain the study's fixed sites.
-
-Nothing here is read by a hardware run.
+With `STUDY_REHEARSAL=1`, the smoke protocol compiles for the EQE1 snapshot and
+samples the emitted IQM programs locally. It marks both the primary and replay
+results as simulated. Hardware runs query the live devices.

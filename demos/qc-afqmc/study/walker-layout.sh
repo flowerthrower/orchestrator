@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 # Print propagation flags for the fewest nodes that finish in the fewest walker waves
 # Slurm accepts on this site. Usage: walker-layout.sh STUDY_DIR WALKERS
 set -euo pipefail
 study=${1:?Pass the absolute study directory}
 walkers=${2:?Pass the number of walkers}
+# shellcheck source=/dev/null
 source "$study/site.env"
 code="$study/orchestrator/demos/qc-afqmc/study"
 cores=${STUDY_NODE_CORES:?} memory=${STUDY_NODE_MEMORY_GB:?}

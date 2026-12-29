@@ -1,3 +1,11 @@
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 """Show how far a propagation is and how fast each node works, from the walker checkpoints.
 
 Usage: propagation_progress.py RUN/ARM
@@ -16,6 +24,7 @@ import numpy as np
 
 
 def main() -> None:
+    """Estimate time to completion from the most recent walker checkpoints."""
     arm = Path(sys.argv[1])
     workload = json.loads((arm / "measurements.json").read_text())["workload"]
     walkers, steps = workload["walkers"], workload["quantum_steps"]
@@ -37,10 +46,15 @@ def main() -> None:
             newest, ranks = path.stat().st_mtime, size
         host_of[rank] = host
     if not ranks:
-        sys.exit(f"No readable walker checkpoints in {arm / 'checkpoints'} yet: the first appear ten minutes into the job.")
+        sys.exit(
+            f"No readable walker checkpoints in {arm / 'checkpoints'} yet: the first appear ten minutes into the job."
+        )
     total = sum(done_steps.values())
     finished = sum(1 for count in done_steps.values() if count == steps)
-    print(f"Shadow walkers: {finished} of {walkers} finished, {total:,} of {walkers * steps:,} steps ({100 * total / (walkers * steps):.1f} %)")
+    print(
+        f"Shadow walkers: {finished} of {walkers} finished, "
+        f"{total:,} of {walkers * steps:,} steps ({100 * total / (walkers * steps):.1f} %)"
+    )
     hosts = defaultdict(list)
     for rank, host in host_of.items():
         left = sum(steps - done_steps.get(index, 0) for index in range(rank, walkers, ranks))

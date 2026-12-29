@@ -1,0 +1,3 @@
+# Follow slurm-stage.sh even when checking just one caller.
+source-path=SCRIPTDIR
+external-sources=true

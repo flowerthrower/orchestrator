@@ -1,243 +1,144 @@
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+
 """Checks of the study environment that need Python. Used by preflight.sh and its test jobs.
 
 Only `pause` submits quantum jobs, and only when asked for. No credential is ever printed.
 
-  imports        every package the three stages import, at the pinned versions
-  cores          the physical cores of this step, which H3+ preparation pins its two compilers to
-  device ARM     open eqe or emerald the way preparation does and read its target;
-                 for emerald also check its limits against every schedule of the study
+  imports        measurement packages, at the pinned versions
+  device ARM     open eqe or emerald the way preparation does and read its target
   pause          four one-circuit jobs to EQE1 over 75 s, to see whether it serves jobs without
                  the ten-minute waits of 2026-12-17 (exit 1: it waits; exit 2: the probe itself failed)
-  mpi NODES      one MPI program on every rank: propagation's imports, hosts, collectives, pinning,
-                 and data between every two ranks
-  pair NODES     only the data between every two ranks, to find the node that breaks a larger set
 """
 
-import json
-import math
-import os
-import socket
 import sys
 import time
-from importlib.metadata import distribution, version
-from pathlib import Path
+from importlib.metadata import version
+from typing import TYPE_CHECKING
 
-STUDY = Path(__file__).resolve().parent
-DEMO = STUDY.parent
+import programs
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from mqt.core.plugins.qiskit import QDMIBackend
 
 
-def imports():
-    sys.path[:0] = [str(STUDY), str(DEMO / "upstream/examples/hybrid_quantum_algorithms/Quantum_Monte_Carlo_Chemistry")]
-    import mpi4py
+def imports() -> int:
+    """Return zero after loading the science and native packages and reporting their versions."""
+    programs.check_sources()
     import numba
-    import numpy
-    import openfermion  # noqa: F401
+    import numpy as np
+    import openfermion  # ruff: ignore[unused-import]
     import pennylane
     import pyscf
     import qiskit
     import scipy
-    from mqt.core import mlir, qdmi  # noqa: F401
+    from afqmc import h3plus  # ruff: ignore[unused-import]  # the AFQMC submodule
+    from afqmc.shadow_collection import random_signed_permutation  # ruff: ignore[unused-import]
+    from mqt.core import mlir, qdmi  # ruff: ignore[unused-import]
 
-    import run_precompiled
-    from afqmc import h3plus  # noqa: F401  # the AFQMC submodule
-    from afqmc.shadow_collection import run  # noqa: F401
-    if version("mqt-core") != run_precompiled.CORE_VERSION:
-        raise RuntimeError(f"Expected mqt-core {run_precompiled.CORE_VERSION}; found {version('mqt-core')}")
-    found = {"python": sys.version.split()[0], "mqt-core": version("mqt-core"), "qiskit": qiskit.__version__,
-             "pennylane": pennylane.__version__, "pyscf": pyscf.__version__, "numpy": numpy.__version__,
-             "scipy": scipy.__version__, "numba": numba.__version__, "mpi4py": mpi4py.__version__}
+    found = {
+        "python": sys.version.split()[0],
+        "mqt-core": version("mqt-core"),
+        "qiskit": qiskit.__version__,
+        "pennylane": pennylane.__version__,
+        "pyscf": pyscf.__version__,
+        "numpy": np.__version__,
+        "scipy": scipy.__version__,
+        "numba": numba.__version__,
+    }
     print("imports: " + ", ".join(f"{name} {value}" for name, value in found.items()))
     return 0
 
 
-def cores():
-    """Mirror prepare_paired.py: one compiler per device, each on a physical core of its own."""
-    if not hasattr(os, "sched_getaffinity"):
-        print("cores: this system does not report CPU affinity")
-        return 2
-    physical = {}
-    for cpu in sorted(os.sched_getaffinity(0)):
-        siblings = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text().strip()
-        physical.setdefault(siblings, cpu)
-    requested = int(os.environ.get("SLURM_CPUS_PER_TASK", 1))
-    print(f"cores: {len(physical)} physical core(s) for this step (hardware threads {', '.join(physical)}), "
-          f"{requested} CPU(s) per task requested")
-    if requested >= 2 and len(physical) < 2:
-        raise RuntimeError("Two CPUs per task gave this step one physical core. H3+ preparation would compile "
-                           "both devices unpinned, and the smoke audit would miss 'pinned parallel compilation'")
-    return 0
-
-
-def device(arm):
-    sys.path.insert(0, str(STUDY))
-    from run_precompiled import PROVIDERS, QDMI_VERSION
-
-    package, required_version, required_revision = PROVIDERS[arm]
-    installed = distribution(package)
-    metadata = json.loads(installed.read_text("direct_url.json") or "{}")
-    revision = metadata.get("vcs_info", {}).get("commit_id")
-    if installed.version != required_version or revision != required_revision:
-        raise RuntimeError(f"Expected {package} {required_version} at {required_revision}; "
-                           f"found {installed.version} at {revision}. Run install.sh again")
-    if arm == "eqe":
-        device_id, fmt = "iqm.default", "IQM_JSON"
-        parameters = dict(base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
-                          token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
-    else:
-        device_id, fmt, parameters = "amazon.braket.iqm.emerald", "QASM3", {}
-    from mqt.core.mlir import TargetEnvironment
-    from mqt.core.qdmi import ProgramFormat, builtin_driver
-
+def device(arm: str) -> int:
+    """Return two for offline or maintenance status after opening the target without submitting."""
     started = time.perf_counter()
-    opened = builtin_driver.open_device(device_id, **parameters)
-    if opened.library_version() != QDMI_VERSION:
-        raise RuntimeError(f"Expected QDMI {QDMI_VERSION} on {device_id}; it reports {opened.library_version()}")
-    if ProgramFormat[fmt] not in opened.supported_program_formats():
-        raise RuntimeError(f"{device_id} does not accept {fmt}")
-    TargetEnvironment.from_device(opened, program_format=ProgramFormat[fmt])
+    opened = programs.open_backend(arm).device
     elapsed = time.perf_counter() - started
-    facts = [f"{device_id} opened and target read in {elapsed:.1f} s", f"{opened.qubits_num()} qubits"]
-    stop = False
-    for query in ("status", "queue_length"):
-        try:
-            value = getattr(opened, query)()
-            value = getattr(value, "name", value)
-            facts.append(f"{query} {value}")
-            stop = stop or value in {"MAINTENANCE", "OFFLINE"}
-        except Exception as error:  # noqa: BLE001 - optional property
-            facts.append(f"{query} unavailable ({type(error).__name__})")
-    print(f"device {arm}: " + ", ".join(facts))
-    if stop:
-        print(f"device {arm}: the device is not accepting jobs now; BUSY would be routine, this is not")
+    state = programs.availability(opened)
+    print(
+        f"device {arm}: {opened.id} opened and target read in {elapsed:.1f} s, {opened.qubits_num()} qubits, "
+        f"status {state['status']}, queue length {state['queue_length']}"
+    )
+    if state["status"] in {"MAINTENANCE", "OFFLINE"}:
+        print(f"device {arm}: the device is not accepting jobs now")
         return 2
     return 0
 
 
-def pause(jobs=4, spacing=25.0, limit=30.0, device=None, sleep=time.sleep):
-    """Time one-circuit jobs from submission to their end.
+def _probe_jobs(
+    jobs: int, spacing: float, limit: float, backend: QDMIBackend | None, sleep: Callable[[float], None]
+) -> int:
+    from mqt.core.mlir import compile_program
+    from mqt.core.qdmi import Job
+    from qiskit import QuantumCircuit
 
-    On 2026-12-17 EQE1 served jobs for about a minute and then started none for about ten.
-    Jobs spread over more than a minute meet such a wait if there is one.
-    """
-    try:
-        from mqt.core.qdmi import Job, ProgramFormat, builtin_driver
-
-        if device is None:
-            device = builtin_driver.open_device(
-                "iqm.default", base_url=os.environ["IQM_SERVER_URL"], backend=os.environ["IQM_QUANTUM_COMPUTER"],
-                token=os.getenv("IQM_TOKEN"), auth_file=os.getenv("IQM_TOKENS_FILE"))
-        # One native gate and a measurement on the first qubit of the study's layout, in the
-        # form of the study's own programs. EQE1 failed a program of a measurement alone.
-        qubit = "QB48"
-        if qubit not in {site.name() for site in device.sites()}:
-            raise RuntimeError(f"{qubit} is not a qubit of this device")
-        program = json.dumps({"name": "main", "instructions": [
-            {"name": "prx", "locus": [qubit], "args": {"angle": math.pi / 2, "phase": 0.0}},
-            {"name": "measure", "locus": [qubit], "args": {"key": "c_1_0_0"}}]})
-        began = time.monotonic()
-        seconds = []
-        for index in range(jobs):
-            sleep(max(0.0, began + index * spacing - time.monotonic()))
-            start = time.monotonic()
-            job = device.submit_job([program], ProgramFormat.IQM_JSON, num_shots=10)
-            if not job.wait(600):
-                print(f"pause: job {index + 1} of {jobs} did not finish within ten minutes: EQE1 is not serving jobs now")
-                return 1
-            if (status := job.check()) != Job.Status.DONE:
-                print(f"pause: job {index + 1} of {jobs} ended as {status.name} after "
-                      f"{time.monotonic() - start:.1f} s: EQE1 did not run it; see its message in this log")
-                return 1
-            seconds.append(time.monotonic() - start)
-    except Exception as error:  # noqa: BLE001 - a probe that cannot run says nothing about the device
-        print(f"pause: the probe could not run ({type(error).__name__}: {str(error)[:200]}); EQE1 was not tested for waits")
-        return 2
+    if backend is None:
+        backend = programs.open_backend("eqe")
+    # A readout alone failed on EQE1. Let Core place one gate and a measurement.
+    circuit = QuantumCircuit(1, 1)
+    circuit.sx(0)
+    circuit.measure(0, 0)
+    program = compile_program(circuit, target=backend.target_environment, options=programs.compiler_options())
+    began = time.monotonic()
+    seconds = []
+    for index in range(jobs):
+        sleep(max(0.0, began + index * spacing - time.monotonic()))
+        start = time.monotonic()
+        job = backend.device.submit_job([program.payload], program.program_format, num_shots=10)
+        if not job.wait(600):
+            print(f"pause: job {index + 1} of {jobs} did not finish within ten minutes: EQE1 is not serving jobs now")
+            return 1
+        if (status := job.check()) != Job.Status.DONE:
+            print(
+                f"pause: job {index + 1} of {jobs} ended as {status.name} after "
+                f"{time.monotonic() - start:.1f} s: EQE1 did not run it; see its message in this log"
+            )
+            return 1
+        seconds.append(time.monotonic() - start)
     took = ", ".join(f"{value:.1f}" for value in seconds)
-    print(f"pause: {jobs} one-circuit jobs on {qubit} over {time.monotonic() - began:.0f} s took {took} s from submission to end")
+    print(f"pause: {jobs} one-circuit jobs over {time.monotonic() - began:.0f} s took {took} s from submission to end")
     if max(seconds) > limit:
         print(f"pause: a job waited more than {limit:.0f} s; a measurement now would hold these waits")
         return 1
     return 0
 
 
-def exchange(comm):
-    """Send a megabyte from every rank to every other rank. True where all of it arrived intact.
+def pause(
+    jobs: int = 4,
+    spacing: float = 25.0,
+    limit: float = 30.0,
+    backend: QDMIBackend | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Test whether EQE1 keeps serving jobs over a full minute.
 
-    A collective over a tree can pass while two nodes cannot reach each other; this uses every link.
+    Returns:
+        Zero for prompt completion, one for a failed or delayed job, two for a failed probe.
     """
-    import numpy as np
-
-    rank, size = comm.Get_rank(), comm.Get_size()
-    received = comm.alltoall([np.full(125_000, sender_block, dtype=float)
-                              for sender_block in range(rank * size, (rank + 1) * size)])
-    return all(block.size == 125_000 and block[0] == block[-1] == peer * size + rank
-               for peer, block in enumerate(received))
-
-
-def pair(nodes):
-    from mpi4py import MPI
-
-    comm = MPI.COMM_WORLD
-    hosts = sorted(set(comm.gather(socket.gethostname()) or []))
-    intact = comm.allreduce(int(exchange(comm)))
-    if comm.Get_rank():
-        return 0
-    if intact != comm.Get_size() or len(hosts) != nodes:
-        raise RuntimeError(f"{intact}/{comm.Get_size()} ranks received all data, on {hosts}")
-    return 0
-
-
-def mpi(nodes):
-    from mpi4py import MPI
-    import numpy as np
-
-    # What every propagation rank imports, under the library path of the MPI stage.
-    sys.path.insert(0, str(DEMO))
-    import run  # noqa: F401, I001  # first: it puts the AFQMC submodule on the path, as in propagation
-    import qmc  # noqa: F401
-
-    comm = MPI.COMM_WORLD
-    rank, size = comm.Get_rank(), comm.Get_size()
-    seed = comm.bcast(20261212 if rank == 0 else None)
-    cores = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
-    rows = comm.gather((rank, socket.gethostname(), cores, time.time_ns()))
-    total = comm.allreduce(np.random.default_rng([seed, rank]).integers(1 << 30) % 7 + 1)
-    intact = comm.allreduce(int(exchange(comm)))
-    if rank:
-        return 0
-    hosts = sorted({host for _, host, _, _ in rows})
-    clocks = [stamp for *_, stamp in rows]
-    expected = sum(int(np.random.default_rng([seed, r]).integers(1 << 30) % 7 + 1) for r in range(size))
-    # A core may show as two hardware threads. What matters is that no two ranks share one.
-    taken, shared = {}, False
-    for _, host, cpus, _ in rows:
-        shared = shared or bool(taken.setdefault(host, set()) & set(cpus))
-        taken[host] |= set(cpus)
-    print(f"mpi: {size} ranks on {len(hosts)} node(s) {hosts}, data between every two ranks intact on "
-          f"{intact}/{size}, {MPI.Get_library_version().splitlines()[0]}, "
-          f"clock spread across ranks {(max(clocks) - min(clocks)) / 1e6:.1f} ms")
-    if intact != size:
-        raise RuntimeError("Data between ranks arrived incomplete or changed")
-    if total != expected:
-        raise RuntimeError("MPI collectives returned a wrong sum")
-    if len(hosts) != nodes:
-        raise RuntimeError(f"Expected ranks on {nodes} nodes; the MPI launcher started them on {len(hosts)}")
-    if shared:
-        raise RuntimeError(f"Ranks share cores instead of being pinned: {[(r, h, c) for r, h, c, _ in rows]}")
-    return 0
+    try:
+        return _probe_jobs(jobs, spacing, limit, backend, sleep)
+    except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] -- Distinguish probe failures from delays.
+        print(
+            f"pause: the probe could not run ({type(error).__name__}: {str(error)[:200]})"
+            "; EQE1 was not tested for waits"
+        )
+        return 2
 
 
 if __name__ == "__main__":
     command, *rest = sys.argv[1:] or ["help"]
     if command == "imports":
         sys.exit(imports())
-    if command == "cores":
-        sys.exit(cores())
     if command == "device":
         sys.exit(device(rest[0]))
     if command == "pause":
         sys.exit(pause())
-    if command == "mpi":
-        sys.exit(mpi(int(rest[0])))
-    if command == "pair":
-        sys.exit(pair(int(rest[0])))
     sys.exit(__doc__)

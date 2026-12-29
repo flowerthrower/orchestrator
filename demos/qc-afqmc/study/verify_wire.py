@@ -1,65 +1,161 @@
-"""Verify the programs a smoke run sent to the provider against its saved compiler payloads."""
+# Copyright (c) 2026 Munich Quantum Software Company GmbH
+# All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Licensed under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
 
-import argparse
-from hashlib import sha256
+"""Check the compiler payloads and compare the smoke run's outbound requests."""
+
+from __future__ import annotations
+
 import json
-from pathlib import Path
+from itertools import accumulate, pairwise
+from typing import TYPE_CHECKING
+
+from programs import (
+    CORE,
+    DEVICES,
+    FORMATS,
+    SEED,
+    SHOTS,
+    artifact,
+    compiler_options,
+    digest,
+    offline_target,
+    shadow_circuits,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
-def verify_emerald(prepared, submitted):
-    """Compare this compiler's physical OpenQASM with Braket's verbatim box and terminal readout."""
+def unbox_emerald(submitted: object) -> list[str]:
+    """Return the physical OpenQASM lines after checking the verbatim scope.
+
+    Raises:
+        ValueError: The OpenQASM source is missing or the verbatim scope is invalid.
+    """
+    if not isinstance(submitted, str) or not submitted:
+        msg = "Expected an OpenQASM program"
+        raise ValueError(msg)
     header, marker, body = submitted.partition("\n#pragma braket verbatim\nbox {\n")
     gates, closing, readout = body.partition("\n}\n")
-    if not marker or not closing or not gates or not all(
-        line.startswith(("prx(", "cz $")) for line in gates.splitlines()
+    if (
+        not marker
+        or not closing
+        or not gates
+        or not all(line.startswith(("prx(", "cz $")) for line in gates.splitlines())
     ):
-        raise ValueError("Missing or invalid Braket verbatim gate box")
+        msg = "Missing or invalid Braket verbatim gate box"
+        raise ValueError(msg)
     if any(line.startswith(("prx(", "cz $")) for line in (header + "\n" + readout).splitlines()):
-        raise ValueError("Native gate outside Braket verbatim box")
-    expected = [line for line in prepared.splitlines() if line and line != 'include "stdgates.inc";']
-    if header.splitlines() + gates.splitlines() + readout.splitlines() != expected:
-        raise ValueError("Braket changed compiled gates, physical operands or terminal readout")
+        msg = "Native gate outside Braket verbatim box"
+        raise ValueError(msg)
+    return header.splitlines() + gates.splitlines() + readout.splitlines()
 
 
-def verify(corpus, run, backend):
-    manifest_bytes = (corpus / "manifest.json").read_bytes()
-    manifest = json.loads(manifest_bytes)
-    receipts = [json.loads(row) for row in (run / "accepted-jobs.jsonl").read_text().splitlines()]
-    batches = [json.loads(row) for row in (run / "wire-programs.jsonl").read_text().splitlines()]
-    if not receipts or len(receipts) != len(batches):
-        raise ValueError("Expected one captured request for every accepted batch")
-    verified = 0
-    for receipt, batch in zip(receipts, batches, strict=True):
-        if (receipt["manifest_sha256"] != sha256(manifest_bytes).hexdigest()
-                or receipt["device"] != manifest["devices"][backend]["device_id"] or not receipt["job_id"]
-                or not 1 <= receipt["programs"] <= len(manifest["artifacts"][backend])
-                or receipt["programs"] != len(batch) or len(batch) != len(receipt["circuits"])):
-            raise ValueError("Expected accepted batches with the matching size, device and manifest")
-        for offset, (wire, item) in enumerate(zip(batch, receipt["circuits"], strict=True)):
-            index = receipt["first_program"] + offset
-            if (item["program_index"], item["corpus_index"]) != (offset, index):
-                raise ValueError("Unexpected smoke circuit order")
-            artifact = manifest["artifacts"][backend][index]
-            payload = (corpus / artifact["file"]).read_bytes()
-            if sha256(payload).hexdigest() != artifact["sha256"] or artifact["sha256"] != item["payload_sha256"]:
-                raise ValueError("Compiled artifact does not match the submission receipt")
-            if backend == "emerald":
-                verify_emerald(payload.decode(), wire)
-            elif json.loads(payload)["instructions"] != wire:
-                raise ValueError("IQM changed compiled circuit instructions or readout")
-            verified += 1
-    return {"device": receipts[0]["device"], "job_id": receipts[0]["job_id"],
-            "job_ids": [receipt["job_id"] for receipt in receipts], "manifest_sha256": receipts[0]["manifest_sha256"],
-            "capture_sha256": sha256((run / "wire-programs.jsonl").read_bytes()).hexdigest(),
-            "verified_circuits": verified}
+def verify_emerald(prepared: list[list[str]], submitted: list[list[str]]) -> None:
+    """Check circuit order within each program set, allowing workers to submit sets in any order.
+
+    Raises:
+        ValueError: The submitted instructions or order within a set changed.
+    """
+
+    def instructions(source: str) -> list[str]:
+        return [line for line in source.splitlines() if line and line != 'include "stdgates.inc";']
+
+    expected = [[instructions(source) for source in batch] for batch in prepared]
+    actual = [[unbox_emerald(source) for source in batch] for batch in submitted]
+    if sorted(actual) != sorted(expected):
+        msg = "Braket changed compiled gates, physical operands or terminal readout"
+        raise ValueError(msg)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--corpus", type=Path, required=True)
-    parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--backend", choices=("eqe", "emerald"), required=True)
-    args = parser.parse_args()
-    result = verify(args.corpus, args.run, args.backend)
-    (args.run / "wire-verification.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(f"Verified final gates and readout for {result['verified_circuits']} programs in {len(result['job_ids'])} job(s)")
+def verify(run: Path, backend: str, manifest: dict, sizes: list[int]) -> dict:
+    """Return the capture digest and circuit count after checking each accepted group.
+
+    Raises:
+        ValueError: An outbound request is missing, malformed or differs from its group.
+    """
+    data = (run / "wire-programs.jsonl").read_bytes()
+    requests = [json.loads(line) for line in data.splitlines()]
+    payloads = [entry["payload"] for entry in manifest["artifacts"]]
+    groups = [payloads[i:j] for i, j in pairwise(accumulate(sizes, initial=0))]
+    if sum(sizes) != len(payloads) or len(requests) != len(groups) or not all(isinstance(r, dict) for r in requests):
+        msg = "Expected one captured request per accepted batch"
+        raise ValueError(msg)
+    if backend == "emerald":
+        try:
+            submitted = [[p["source"] for p in r.get("programs", [r])] for r in requests]
+        except (KeyError, TypeError) as error:
+            msg = "Invalid Braket program capture"
+            raise ValueError(msg) from error
+        verify_emerald(groups, submitted)
+    else:
+        for group, request in zip(groups, requests, strict=True):
+            if (
+                request["shots"] != SHOTS
+                or request["calibration_set_id"] != manifest["calibration_id"]
+                or request["circuits"] != [json.loads(source) for source in group]
+            ):
+                msg = "IQM changed the compiled circuits, shot count or calibration"
+                raise ValueError(msg)
+    return {"capture_sha256": digest(data), "verified_circuits": len(payloads)}
+
+
+def validate_prepared(corpus: Path, manifest: dict, label: str) -> dict[str, int]:
+    """Return circuit and site counts after reproducing the device-specific compilation.
+
+    Raises:
+        ValueError: A source, timestamp, payload or readout layout differs from the recorded preparation.
+    """
+    from mqt.core.mlir import compile_program
+
+    data = (corpus / "snapshot.json").read_bytes()
+    if digest(data) != manifest["snapshot_sha256"]:
+        msg = "Device snapshot differs from the preparation"
+        raise ValueError(msg)
+    snapshot = json.loads(data)
+    if (
+        snapshot["device_id"] != DEVICES[label]
+        or manifest["device_id"] != DEVICES[label]
+        or snapshot["calibration_id"] != manifest["calibration_id"]
+        or snapshot["formats"] != [FORMATS[label]]
+        or manifest["core_revision"] != CORE
+        or manifest["shots"] != SHOTS
+        or manifest["seed"] != SEED
+    ):
+        msg = "Unexpected device, compiler or measurement settings"
+        raise ValueError(msg)
+    target = offline_target(snapshot)
+    options = compiler_options()
+    inputs = shadow_circuits(manifest["trial"]["angles"], manifest["shadows"])
+    for index, (record, entry, permutation, (expected, source)) in enumerate(
+        zip(manifest["native_circuits"], manifest["artifacts"], manifest["Q_save"], inputs, strict=True)
+    ):
+        if (
+            record["index"] != index
+            or permutation != expected
+            or digest(source.ir.encode()) != record["source_ir_sha256"]
+        ):
+            msg = f"Different compiler input for shadow {index}"
+            raise ValueError(msg)
+        if not (
+            record["generation_start_ns"]
+            <= record["generation_end_ns"]
+            <= record["compile_start_ns"]
+            <= record["end_ns"]
+        ):
+            msg = f"Invalid preparation timings for shadow {index}"
+            raise ValueError(msg)
+        program = compile_program(source, target=target, options=options)
+        if entry != artifact(program) or program.result_width != 6:
+            msg = f"Different {label} payload or readout layout for shadow {index}"
+            raise ValueError(msg)
+        if label == "eqe":
+            record["cz"] = sum(op["name"] == "cz" for op in json.loads(program.payload)["instructions"])
+        else:
+            record["cz"] = sum(line.startswith("cz ") for line in program.payload.splitlines())
+    return {"verified_circuits": manifest["shadows"], "placeable_sites": len(target.target.placeable_sites)}
