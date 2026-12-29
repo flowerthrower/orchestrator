@@ -21,34 +21,68 @@ def test_trace_requires_histogram_data_and_matching_attempts(tmp_path: Path, mon
     """A size query or transfer from another worker cannot stand in for the missing record."""
     monkeypatch.syspath_prepend(STUDY)
     audit = import_module("audit")
-    transfer = {"event": "http_transfer", "thread": 1, "attempt_start_ns": 1, "server_date": "date"}
-    data = {"programIndex": 0, "result": 2, "sizeOnly": False}
-    rows = [
+    rows: list[dict] = [
         {"event": "session_init"},
-        {"event": "http_attempt", "thread": 1},
-        transfer,
-        {"event": "job_submit", "job": 5, "end_ns": 2},
+        {"event": "job_submit", "job": 5, "end_ns": 4},
         {"event": "accepted", "job": 5, "remote_id": "id"},
-        {"event": "job_wait", "job": 5, "start_ns": 2},
+        {"event": "job_wait", "job": 5, "start_ns": 4, "end_ns": 7, "arguments": {"timeout": 0}},
         {"event": "provider_timing", "remote_id": "id", "status": "ready", "timeline": [{"timestamp": "t"}]},
-        {"event": "job_get_results", "job": 5, "arguments": {**data, "result": 1}},
-        {"event": "job_get_results", "job": 5, "arguments": data},
     ]
+    for kind in (1, 2):
+        rows.extend(
+            {
+                "event": "job_get_results",
+                "job": 5,
+                "start_ns": 7,
+                "end_ns": 10,
+                "arguments": {"programIndex": 0, "result": kind, "sizeOnly": size},
+            }
+            for size in (True, False)
+        )
+    payload = rows[-1]["arguments"]
+    for start in (2, 5, 8):
+        rows.extend((
+            {"event": "http_attempt", "start_ns": start, "end_ns": start + 1},
+            {"event": "http_transfer", "attempt_start_ns": start, "server_date": "date"},
+        ))
 
     def check() -> dict:
-        trace = "\n".join(json.dumps({"start_ns": 1, **row}) for row in rows)
+        trace = "\n".join(json.dumps({"start_ns": 1, "thread": 1, "value": 0, **row}) for row in rows)
         (tmp_path / "native.jsonl").write_text(trace, encoding="utf-8")
         native = audit.read_trace(tmp_path, "eqe")
-        return audit.check_trace(native, "eqe", ["id"], [1], 0, 3)
+        return audit.check_trace(native, "eqe", ["id"], [1], 0, 4, 11)
 
-    assert check()["histograms"] == 1
-    data["sizeOnly"] = True
+    assert check()["http"]["calls"] == 3
+    payload["sizeOnly"] = True
     with pytest.raises(ValueError, match="histogram"):
         check()
-    data["sizeOnly"] = False
-    transfer["thread"] = 2
+    payload["sizeOnly"] = False
+    rows[-1]["thread"] = 2
     with pytest.raises(ValueError, match="transfer"):
         check()
+    rows[-2]["thread"] = 2
+    with pytest.raises(ValueError, match="HTTP"):
+        check()
+
+
+def test_parallel_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Attribute retries to the right task and count overlap once despite out-of-order completion."""
+    monkeypatch.syspath_prepend(STUDY)
+    audit = import_module("audit")
+    rows = [
+        {"event": "braket.GetQuantumTask", "thread": 1, "job": 10, "start_ns": 0, "end_ns": 9},
+        {"event": "braket.GetQuantumTask", "thread": 2, "job": 20, "start_ns": 1, "end_ns": 6},
+        {"event": "curl_easy_perform", "thread": 1, "start_ns": 2, "end_ns": 4},
+        {"event": "curl_easy_perform", "thread": 2, "start_ns": 3, "end_ns": 5},
+        {"event": "curl_easy_perform", "thread": 1, "start_ns": 5, "end_ns": 8},
+    ]
+    requests, unmatched = audit.http_by_job(rows, "emerald")
+    assert unmatched == 0
+    assert requests[10]["braket.GetQuantumTask"] == [rows[2], rows[4]]
+    assert requests[20]["braket.GetQuantumTask"] == [rows[3]]
+    with pytest.raises(ValueError, match="HTTP"):
+        audit.http_by_job(rows[:3] + rows[4:], "emerald")
+    assert audit.coverage(rows[2:]) == {"calls": 3, "active_s": 6e-9, "peak": 2}
 
 
 def test_braket_checks_the_linked_sdk_before_submission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

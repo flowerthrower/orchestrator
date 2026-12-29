@@ -22,11 +22,8 @@ Use the site bundle's directory with `site.env`, its launchers and the pinned
 `orchestrator/` checkout, including the AFQMC examples submodule. Update the
 checkout and `orchestrator.rev` together if the site pins the revision.
 `install.sh` fetches the commits in [sources.lock](sources.lock) and builds MQT
-Core, the instrumented QDMI devices and the bundled AWS SDK for C++. The Braket
-pin combines the study's tracing with upstream support for IQM PRX and readout
-fidelities. Rerun both install steps on an existing site bundle. The sources
-step reuses a clean Braket checkout and leaves its remote intact. Run the build
-inside a CPU allocation.
+Core, the instrumented QDMI devices and the bundled AWS SDK for C++. Rerun both
+install steps on an existing site bundle. Run the build inside a CPU allocation.
 
 ```bash
 bash install.sh sources
@@ -69,13 +66,21 @@ counts per actual job.
   circuit. The bounded queue keeps only a few inputs in memory. The study
   submits all compiled programs together in generation order. Generation and
   compilation timestamps in the manifest can overlap. Use `preparation_s` for
-  elapsed preparation time.
+  elapsed preparation time. The interval from the first generation event to the
+  last compilation is reported as `generation_through_compilation_s`.
 - Each primary run uses one `QDMIJob.submit()`. MQT Core splits the workload
   according to the device limits. Only the EQE1 replay supplies explicit groups.
   `job.result(max_workers=8)` waits for and reads up to eight jobs at once. A
   single EQE1 job needs no worker pool. MQT Core returns the histograms in
   circuit order even when jobs finish out of order. The driver traces show
   dispatch, waiting and downloads, including background work.
+- `native.groups` maps each contiguous circuit range to its remote ID, HTTP
+  attempts by operation and the times of acceptance, observed completion, waits
+  and the last read relative to submission. Dispatch can return before Braket
+  accepts a task. Each HTTP attempt belongs to the enclosing call on its thread,
+  including retries. `active_s` counts overlapping intervals once and `peak`
+  counts simultaneous calls. Use the arm totals instead of adding individual job
+  durations.
 - Each result directory contains `measure.jsonl` and `measurements.json`.
   Hardware runs write `accepted-jobs.jsonl` after the counts arrive so reading
   task IDs cannot delay the first wait. Both EQE1 windows share
