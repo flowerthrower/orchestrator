@@ -25,6 +25,11 @@ credential mounts independently of the application environment. Use
 `sacct -X -P` to distinguish completed, failed, cancelled, and pending
 allocations.
 
+QC-AFQMC requests `--no-requeue` for measurement jobs, including simulations. A
+node can fail after a provider accepts a submission but before the job logs its
+identifier. Even on sites using expedited requeues,
+`expedited_requeue_node_fail_only` still allows a restart after node failure.
+
 For remote timeouts, retain the provider's task identifier before retrying
 anything; QC-AFQMC writes accepted QDMI job IDs to its measurement job log. A
 successful scheduler allocation is not proof that quantum execution or classical
@@ -39,10 +44,15 @@ seconds and remote devices every three minutes. Slurm's `maintenance_timeout`
 logs slow callbacks. The callback enforces a separate 10-second probe timeout
 and closes admission on failure. Slurm handles allocation and accounting.
 
+Upgrade the Slurm clients and daemons together to pick up the credential and job
+launch fixes. Before adding accounting associations, check that account, user,
+and partition names contain neither quotes nor backslashes. Slurm 26.11.2
+rejects these names even when the account already exists.
+
 The reference cluster runs standalone. If your site belongs to a federation,
 review
-[SchedMD's upgrade notes](https://github.com/SchedMD/slurm/blob/slurm-26-11-1-1/RELEASE_NOTES.md#upgrading)
-before deploying Slurm 26.11.1. Federation is deprecated, and a federated
+[SchedMD's upgrade notes](https://github.com/SchedMD/slurm/blob/slurm-26-11-2-1/RELEASE_NOTES.md#upgrading)
+before deploying Slurm 26.11.2. Federation is deprecated, and a federated
 `slurmctld` exits at startup unless `FederationParameters=fed_enable` is set.
 
 Treat every Slurm/Core/provider update as an integration change. Re-run

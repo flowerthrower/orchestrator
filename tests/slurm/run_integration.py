@@ -485,6 +485,8 @@ def test_applications() -> None:
     if not re.fullmatch(r"[0-9]+", measurement):
         msg = f"Invalid measurement job ID: {measurement!r}"
         raise RuntimeError(msg)
+    (record,) = json.loads(controller("squeue", "--json", "--jobs", measurement).stdout)["jobs"]
+    assert record["requeue"] is False, "A restarted measurement could duplicate a provider submission"
     propagation = job(
         "sbatch",
         "--parsable",
@@ -629,8 +631,8 @@ def main() -> None:
         version_match = re.fullmatch(
             r"slurm(?:-wlm)?\s+(\d+)\.(\d+)\.(\d+)(?:-\d+)?", version_output, flags=re.IGNORECASE
         )
-        if version_match is None or tuple(map(int, version_match.groups())) < (26, 11, 1):
-            msg = f"The fixture requires a Slurm release of 26.11.1 or newer, got {version_output!r}"
+        if version_match is None or tuple(map(int, version_match.groups())) < (26, 11, 2):
+            msg = f"The fixture requires a Slurm release of 26.11.2 or newer, got {version_output!r}"
             raise RuntimeError(msg)
 
         for partition, nodes, cpus, memory in (("compute", NODES, 2, 2048), ("quantum", QANS, 4, 8192)):

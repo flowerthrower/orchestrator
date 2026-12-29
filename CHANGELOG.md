@@ -7,6 +7,12 @@ This project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Changed
+
+- ⬆️ Deploy [Slurm 26.11.2] with security fixes for job launches, accounting,
+  and Lua. QC-AFQMC requests no automatic requeue for measurement jobs to avoid
+  duplicate submissions after node failures. ([#51]) ([**@burgholzer**])
+
 ## [0.2.0] - 2026-12-23
 
 ### Changed
@@ -43,6 +49,7 @@ This project adheres to [Semantic Versioning].
 
 <!-- PR links (sorted by PR number in descending order) -->
 
+[#51]: https://github.com/munich-quantum-software/orchestrator/pull/51
 [#38]: https://github.com/munich-quantum-software/orchestrator/pull/38
 [#34]: https://github.com/munich-quantum-software/orchestrator/pull/34
 [#29]: https://github.com/munich-quantum-software/orchestrator/pull/29
@@ -63,6 +70,7 @@ This project adheres to [Semantic Versioning].
 [IBM QDMI 1.2.0]: https://github.com/munich-quantum-software/ibm-qdmi-device/releases/tag/v1.2.0
 [Amazon Braket QDMI 1.5.0]: https://github.com/munich-quantum-software/amazon-braket-qdmi-device/releases/tag/v1.5.0
 [Pasqal QDMI 1.3.0]: https://github.com/munich-quantum-software/pasqal-qdmi-device/releases/tag/v1.3.0
+[Slurm 26.11.2]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-2-1
 [Slurm 26.11.1]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-1-1
 [Slurm 26.11.0]: https://github.com/SchedMD/slurm/releases/tag/slurm-26-11-0-1
 
